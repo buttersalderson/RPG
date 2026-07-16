@@ -1,0 +1,42 @@
+# CMake and local build output
+/build/
+/cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Makefile
+*.ninja
+.ninja_*
+
+# Qt Creator and editor state
+/.qtcreator/
+*.user
+*.user.*
+.vscode/
+.idea/
+
+# Local assistant and generation workspace
+/.agents/
+/.continue/
+/tmp/
+
+# Runtime state and diagnostics
+world_remembers.json
+*.log
+*.dmp
+
+# Scratch files and asset backups
+/clean_bg.py
+/test_color.png
+*.bak
+
+# Superseded local handoff notes
+/README.txt
+/README_REBUILD.txt
+/README_POLISH_UPDATE.txt
+
+# Operating-system clutter
+.DS_Store
+Thumbs.db
+Desktop.ini
