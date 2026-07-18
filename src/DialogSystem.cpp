@@ -103,7 +103,8 @@ DialogSystem::DialogSystem()
       m_visibleCharacters(0),
       m_characterTimerMs(0),
       m_active(false),
-      m_finishedFlag(false)
+      m_finishedFlag(false),
+      m_portraitRequested(false)
 {
 }
 
@@ -121,6 +122,7 @@ void DialogSystem::startDialog(const QString &speakerName, const QStringList &li
     m_characterTimerMs = 0;
     m_active = true;
     m_finishedFlag = false;
+    m_portraitRequested = !portraitFileName.trimmed().isEmpty();
     loadPortrait(portraitFileName);
 }
 
@@ -155,21 +157,27 @@ void DialogSystem::draw(QPainter &painter, const QSize &viewportSize) const
     const QRect boxRect(viewportSize.width() / 2 - 292, viewportSize.height() / 2 - 196, 584, 392);
     const QRect portraitRect(boxRect.left() + 40, boxRect.top() + 91, 82, 82);
     const QRect nameRect(boxRect.left() + 40, boxRect.top() + 35, boxRect.width() - 80, 36);
-    const QRect textRect(portraitRect.right() + 28, boxRect.top() + 101, boxRect.width() - 196, 185);
+    const QRect textRect = m_portraitRequested
+                               ? QRect(portraitRect.right() + 28, boxRect.top() + 101,
+                                       boxRect.width() - 196, 185)
+                               : QRect(boxRect.left() + 48, boxRect.top() + 101,
+                                       boxRect.width() - 96, 185);
 
     painter.save();
     painter.fillRect(QRect(QPoint(0, 0), viewportSize), QColor(4, 4, 5, 132));
     drawParchment(painter, boxRect);
 
-    painter.setPen(QPen(QColor(90, 55, 25), 2));
-    painter.setBrush(QColor(187, 153, 96, 105));
-    painter.drawRect(portraitRect.adjusted(-5, -5, 5, 5));
-    if (!m_portrait.isNull()) {
-        painter.drawPixmap(portraitRect, m_portrait);
-    } else {
-        painter.setPen(QColor(70, 44, 22));
-        painter.setFont(manuscriptFont(13, QFont::Bold));
-        painter.drawText(portraitRect, Qt::AlignCenter, QStringLiteral("NPC"));
+    if (m_portraitRequested) {
+        painter.setPen(QPen(QColor(90, 55, 25), 2));
+        painter.setBrush(QColor(187, 153, 96, 105));
+        painter.drawRect(portraitRect.adjusted(-5, -5, 5, 5));
+        if (!m_portrait.isNull()) {
+            painter.drawPixmap(portraitRect, m_portrait);
+        } else {
+            painter.setPen(QColor(70, 44, 22));
+            painter.setFont(manuscriptFont(13, QFont::Bold));
+            painter.drawText(portraitRect, Qt::AlignCenter, QStringLiteral("NPC"));
+        }
     }
 
     painter.setPen(QColor(64, 38, 17));
@@ -196,7 +204,7 @@ void DialogSystem::handleAdvanceKey()
 {
     if (!m_active) return;
     if (m_visibleCharacters < currentLine().size()) {
-        m_visibleCharacters = currentLine().size();
+        m_visibleCharacters = static_cast<int>(currentLine().size());
         return;
     }
     ++m_currentLine;
@@ -239,6 +247,13 @@ void DialogSystem::loadPortrait(const QString &portraitFileName)
         m_portrait = QPixmap(portraitPath);
         loadedMovementSheet = portraitFileName == QStringLiteral("player_male.png")
                               || portraitFileName == QStringLiteral("player_female.png");
+    }
+    if (m_portrait.isNull()) {
+        portraitPath = QDir(m_assetsRootPath).filePath(QStringLiteral("animals/%1").arg(portraitFileName));
+        m_portrait = QPixmap(portraitPath);
+        // Animal art uses the same 4x4 directional sheet convention. Dialogs
+        // should show one calm front-facing frame, not the full sheet.
+        loadedMovementSheet = !m_portrait.isNull();
     }
 
     if (!m_portrait.isNull()) {

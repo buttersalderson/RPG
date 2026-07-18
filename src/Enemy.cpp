@@ -144,20 +144,31 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
     const BossDefinition boss = bossDefinitionForNumber(bossNumber);
     m_id = boss.scriptedId(bossNumber);
     m_name = boss.displayName;
-    m_maxHp = qRound(120.0 * std::pow(1.17, bossNumber - 1) * boss.hpScale
-                     * (1.0 + state.newGamePlusCycle() * 0.22));
+    // Story chapters keep their authored exponential ramp. Endless Echo
+    // routes then grow gradually and cap at a demanding but still finishable
+    // ceiling; the old unbounded exponent eventually overflowed int and made
+    // later guardians either impossible or mathematically invalid.
+    const int storyExponent = qMin(12, bossNumber - 1);
+    const int echoLevel = qMax(0, bossNumber - 13);
+    const double echoHpScale = 1.0 + qMin(8.0, echoLevel * 0.085);
+    const double echoDamageScale = 1.0 + qMin(1.5, echoLevel * 0.025);
+    const double newGameHpScale = 1.0 + qMin(2.2, state.newGamePlusCycle() * 0.22);
+    const double newGameDamageScale = 1.0 + qMin(1.4, state.newGamePlusCycle() * 0.14);
+    m_maxHp = qBound(1, qRound(120.0 * std::pow(1.17, storyExponent) * boss.hpScale
+                              * echoHpScale * newGameHpScale), 6000);
     m_hp = m_maxHp;
-    m_damage = qRound(12.0 * std::pow(1.10, bossNumber - 1) * boss.damageScale
-                      * (1.0 + state.newGamePlusCycle() * 0.14));
-    m_projectileSpeed = 2.35 + (0.22 * (bossNumber - 1)) + boss.speedBonus
-                        + state.newGamePlusCycle() * 0.16;
+    m_damage = qBound(1, qRound(12.0 * std::pow(1.10, storyExponent) * boss.damageScale
+                               * echoDamageScale * newGameDamageScale), 180);
+    m_projectileSpeed = qMin(7.5, 2.35 + (0.22 * storyExponent) + boss.speedBonus
+                             + qMin(2.0, echoLevel * 0.035)
+                             + qMin(0.8, state.newGamePlusCycle() * 0.16));
     if (state.currentAreaNumber() == 5) {
         if (state.spiritRealmModifier() == QStringLiteral("Elite Spirits")) {
-            m_maxHp = qRound(m_maxHp * 1.28);
+            m_maxHp = qMin(6000, qRound(m_maxHp * 1.28));
             m_hp = m_maxHp;
-            m_damage = qRound(m_damage * 1.18);
+            m_damage = qMin(180, qRound(m_damage * 1.18));
         } else if (state.spiritRealmModifier() == QStringLiteral("Monsoon Rush")) {
-            m_projectileSpeed += 0.35;
+            m_projectileSpeed = qMin(7.5, m_projectileSpeed + 0.35);
         }
     }
     m_attackPatterns = boss.attackPatterns;
@@ -287,6 +298,14 @@ QString Enemy::useItem(const QString &itemName, GameState &state)
             return QStringLiteral("You use the Khukuri carefully. %1 takes %2 damage.").arg(m_name).arg(damage);
         }
         return QStringLiteral("No Khukuri left.");
+    }
+
+    if (QString::compare(itemName, QStringLiteral("Forest Herb"), Qt::CaseInsensitive) == 0) {
+        if (state.removeItem(QStringLiteral("Forest Herb"))) {
+            state.healPlayer(12);
+            return QStringLiteral("You chew the forest herb. HP restored by 12.");
+        }
+        return QStringLiteral("No Forest Herb left.");
     }
 
     return QStringLiteral("That item cannot be used here.");

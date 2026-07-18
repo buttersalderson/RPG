@@ -84,7 +84,7 @@ public:
     void markSafeZone(const QPoint &tile);
     void markHighGrounds(const QVector<QPoint> &tiles);
     void markShelter(const QPoint &tile);
-    void expandWaterOnce();
+    void expandWaterOnce(const QRectF &protectedWorldRect = QRectF());
     QVector<QPoint> waterTiles() const;
 
 private:

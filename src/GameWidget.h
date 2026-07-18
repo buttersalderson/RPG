@@ -119,13 +119,13 @@ private:
     void drawGameOver(QPainter &painter);
     void drawDayNightTint(QPainter &painter);
     void drawFade(QPainter &painter);
-    void drawDamageShake(QPainter &painter);
     void drawQuestJournal(QPainter &painter);
     void drawMapTravelClouds(QPainter &painter);
     void drawMenuBackground(QPainter &painter, bool darkOverlay);
     void drawCharacterPreview(QPainter &painter, const QRect &rect, int avatarIndex, int skinIndex, int outfitIndex, int hairIndex);
     void drawPanel(QPainter &painter, const QRect &rect, int alpha = 210);
-    void drawMenuButton(QPainter &painter, const QRect &rect, const QString &text, bool selected, const QString &subText = QString());
+    void drawMenuButton(QPainter &painter, const QRect &rect, const QString &text, bool selected,
+                        const QString &subText = QString(), int titlePointSize = -1);
 
     void startNewGame();
     void startNewGamePlus();

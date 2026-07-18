@@ -18,7 +18,7 @@ AudioSystem::AudioSystem()
       m_fadingOut(false)
 {
     m_musicPlayer.setAudioOutput(&m_musicOutput);
-    m_musicOutput.setVolume(0.7);
+    m_musicOutput.setVolume(0.7f);
     m_musicPlayer.setLoops(QMediaPlayer::Infinite);
 }
 
@@ -39,14 +39,14 @@ void AudioSystem::update(int deltaMs)
     m_fadeMs += deltaMs;
     const double t = qMin(1.0, m_fadeMs / 1000.0);
     if (m_fadingOut) {
-        m_musicOutput.setVolume(0.7 * (1.0 - t));
+        m_musicOutput.setVolume(static_cast<float>(0.7 * (1.0 - t)));
         if (t >= 1.0) {
             switchToTrack(m_targetTrack);
             m_fadeMs = 0;
             m_fadingOut = false;
         }
     } else {
-        m_musicOutput.setVolume(0.7 * t);
+        m_musicOutput.setVolume(static_cast<float>(0.7 * t));
         if (t >= 1.0) {
             m_currentTrack = m_targetTrack;
             m_targetTrack = MusicTrack::None;
@@ -80,7 +80,7 @@ void AudioSystem::fadeTo(MusicTrack track)
 {
     if (track == m_targetTrack) return;
     if (track == m_currentTrack && m_targetTrack == MusicTrack::None) {
-        m_musicOutput.setVolume(0.7);
+        m_musicOutput.setVolume(0.7f);
         return;
     }
     m_targetTrack = track;

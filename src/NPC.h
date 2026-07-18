@@ -44,6 +44,19 @@ public:
         Carry
     };
 
+    enum class HeldProp
+    {
+        None,
+        Broom,
+        HerbBasket,
+        Hammer,
+        PrayerMala,
+        Firewood,
+        GrainSack,
+        TeaTray,
+        TravelPack
+    };
+
     NPC();
     NPC(const QString &name,
         const QPoint &tilePosition,
@@ -56,6 +69,7 @@ public:
 
     void load(const QString &assetsRootPath);
     void setRoutine(const QVector<QPoint> &route, Activity activity, double speedPixelsPerSecond = 22.0);
+    void setHeldProp(HeldProp prop);
     void update(int deltaMs, const TileMap &tileMap, const QPointF &playerCenter);
     void draw(QPainter &painter, const QPointF &cameraOffset) const;
     bool isNear(const QPointF &playerCenter, double rangePixels) const;
@@ -70,6 +84,7 @@ public:
     QStringList dialogForState(const GameState &state) const;
     Role role() const;
     bool startsBattle() const;
+    HeldProp heldProp() const;
 
 private:
     QString m_name;
@@ -88,6 +103,7 @@ private:
     int m_activityPhaseMs;
     double m_moveSpeed;
     Activity m_activity;
+    HeldProp m_heldProp;
     bool m_isMoving;
     bool m_isSpriteSheet;
     int m_directionRow;

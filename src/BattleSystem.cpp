@@ -284,9 +284,9 @@ void BattleSystem::keyPress(int key)
         if (m_phase == Phase::ActMenu || m_phase == Phase::ItemMenu || m_phase == Phase::MercyMenu) m_submenuIndex = qMax(0, m_submenuIndex - 1);
     } else if (key == Qt::Key_Down || key == Qt::Key_S) {
         int count = 0;
-        if (m_phase == Phase::ActMenu) count = currentActOptions().size();
-        if (m_phase == Phase::ItemMenu) count = itemOptions().size();
-        if (m_phase == Phase::MercyMenu) count = mercyOptions().size();
+        if (m_phase == Phase::ActMenu) count = static_cast<int>(currentActOptions().size());
+        if (m_phase == Phase::ItemMenu) count = static_cast<int>(itemOptions().size());
+        if (m_phase == Phase::MercyMenu) count = static_cast<int>(mercyOptions().size());
         if (count > 0) m_submenuIndex = qMin(count - 1, m_submenuIndex + 1);
     } else if (key == Qt::Key_Z || key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space) {
         confirm();
@@ -740,13 +740,13 @@ QStringList BattleSystem::currentActOptions() const
 int BattleSystem::submenuOptionCount() const
 {
     if (m_phase == Phase::ActMenu) {
-        return currentActOptions().size();
+        return static_cast<int>(currentActOptions().size());
     }
     if (m_phase == Phase::ItemMenu) {
-        return itemOptions().size();
+        return static_cast<int>(itemOptions().size());
     }
     if (m_phase == Phase::MercyMenu) {
-        return mercyOptions().size();
+        return static_cast<int>(mercyOptions().size());
     }
     return 0;
 }
@@ -800,7 +800,7 @@ void BattleSystem::confirm()
                                .arg(requiredUtilityKey()).arg(requiredUtilityName()));
             return;
         }
-        const int baseCount = m_enemy.actOptions().size();
+        const int baseCount = static_cast<int>(m_enemy.actOptions().size());
         if (m_submenuIndex >= baseCount && enemyPhase() >= 2) {
             m_enemy.setPacified();
             startEnemyTurn(QStringLiteral("You listen beneath the anger and name the boss's hidden sorrow. SPARE is ready."));
@@ -817,6 +817,16 @@ void BattleSystem::confirm()
         const QStringList options = itemOptions();
         if (m_submenuIndex >= 0 && m_submenuIndex < options.size()) {
             const QString selected = options.at(m_submenuIndex);
+            if (selected == QStringLiteral("BACK")) {
+                cancelSubmenu();
+                return;
+            }
+            if (selected == QStringLiteral("Khukuri")
+                && m_vowUtilityRequired && !m_vowUtilityDemonstrated) {
+                startEnemyTurn(QStringLiteral("The Vow Guard turns the Khukuri aside without consuming it. Use [%1] %2 first.")
+                                   .arg(requiredUtilityKey()).arg(requiredUtilityName()));
+                return;
+            }
             const int beforeHp = m_state.playerHp();
             const QString message = m_enemy.useItem(selected, m_state);
             if (m_state.playerHp() > beforeHp) m_healSoundRequested = true;
@@ -830,7 +840,12 @@ void BattleSystem::confirm()
     if (m_phase == Phase::MercyMenu) {
         if (m_submenuIndex == 0) {
             if (m_enemy.canSpare()) {
-                finishSpared();
+                if (m_vowUtilityRequired && !m_vowUtilityDemonstrated) {
+                    startEnemyTurn(QStringLiteral("The Vow Guard seals the path to mercy. Use [%1] %2 so the guardian can hear your choice.")
+                                       .arg(requiredUtilityKey()).arg(requiredUtilityName()));
+                } else {
+                    finishSpared();
+                }
             } else {
                 startEnemyTurn(QStringLiteral("%1 is not ready to be spared.").arg(m_enemy.name()));
             }
@@ -1264,7 +1279,7 @@ void BattleSystem::spawnTrailTracePattern()
 
     // Pick successive points from the recent route, leaving the newest few
     // samples untouched so the player always has somewhere fair to escape.
-    const int usable = qMax(1, m_heartTrail.size() - 4);
+    const int usable = qMax(1, static_cast<int>(m_heartTrail.size()) - 4);
     const int index = (m_traceSpawnCursor * 4) % usable;
     ++m_traceSpawnCursor;
     Bullet echo;
@@ -1314,7 +1329,8 @@ void BattleSystem::updateBullets(int deltaMs)
             bullet.radius = qMin(13.0, 8.0 + (bullet.ageMs - bullet.warningMs) / 120.0);
         }
     }
-    for (int i = m_bullets.size() - 1; i >= 0; --i) {
+    for (qsizetype cursor = m_bullets.size(); cursor > 0; --cursor) {
+        const qsizetype i = cursor - 1;
         if (m_bullets.at(i).type == 11 && m_bullets.at(i).ageMs > 1750) {
             m_bullets.removeAt(i);
             continue;
@@ -1403,7 +1419,8 @@ bool BattleSystem::tryUsePathAbility(int key)
     if (key == Qt::Key_4 && (shamanRank >= 3 || m_state.hasUtility(QStringLiteral("spirit_sight")))) {
         int deflected = 0;
         const double radius = m_state.hasUtility(QStringLiteral("spirit_sight")) ? 115.0 : 92.0;
-        for (int i = m_bullets.size() - 1; i >= 0; --i) {
+        for (qsizetype cursor = m_bullets.size(); cursor > 0; --cursor) {
+            const qsizetype i = cursor - 1;
             const QPointF delta = m_bullets.at(i).position - m_heartPosition;
             if (delta.x() * delta.x() + delta.y() * delta.y() <= radius * radius) {
                 m_bullets.removeAt(i);
@@ -1424,7 +1441,8 @@ void BattleSystem::checkBulletHits()
         return;
     }
 
-    for (int i = m_bullets.size() - 1; i >= 0; --i) {
+    for (qsizetype cursor = m_bullets.size(); cursor > 0; --cursor) {
+        const qsizetype i = cursor - 1;
         const Bullet &b = m_bullets.at(i);
         // Movement echoes are only a promise of danger while their gold
         // telegraph is visible.  They become collidable when the trace turns
@@ -1450,7 +1468,6 @@ void BattleSystem::checkBulletHits()
                 --m_utilityGuardCharges;
                 m_heartInvincibleMs = 240;
                 m_message = QStringLiteral("Ganesh's Protective Thread absorbs the strike. Use [2] to raise it again briefly.");
-                markVowUtilityUsed(2);
                 continue;
             }
             m_bullets.removeAt(i);
@@ -1481,7 +1498,8 @@ void BattleSystem::updateParticles(int deltaMs)
         p.velocity *= 0.96;
         p.lifeMs -= deltaMs;
     }
-    for (int i = m_particles.size() - 1; i >= 0; --i) {
+    for (qsizetype cursor = m_particles.size(); cursor > 0; --cursor) {
+        const qsizetype i = cursor - 1;
         if (m_particles.at(i).lifeMs <= 0) m_particles.removeAt(i);
     }
 }
@@ -1557,7 +1575,13 @@ void BattleSystem::createParticles(const QColor &color)
 
 QStringList BattleSystem::itemOptions() const
 {
-    return QStringList{QStringLiteral("Sel Roti"), QStringLiteral("Marigold Mala"), QStringLiteral("Khukuri")};
+    QStringList options;
+    for (const QString &item : {QStringLiteral("Sel Roti"), QStringLiteral("Forest Herb"),
+                                QStringLiteral("Marigold Mala"), QStringLiteral("Khukuri")}) {
+        if (m_state.hasItem(item)) options << item;
+    }
+    if (options.isEmpty()) options << QStringLiteral("BACK");
+    return options;
 }
 
 QStringList BattleSystem::mercyOptions() const

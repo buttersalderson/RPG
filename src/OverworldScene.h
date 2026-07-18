@@ -110,6 +110,7 @@ private:
     bool m_insideTemple;
     bool m_insideDungeon;
     bool m_insideBossSanctum;
+    bool m_bossChallengeDelivered;
     bool m_dungeonSwitchActive;
     int m_sanctumAnimationMs;
     QString m_currentTownName;
@@ -122,8 +123,9 @@ private:
     QVector<TownZone> townZonesForArea() const;
     void updateTownPresence(int deltaMs);
     QVector<SpritePlacement> placementsForArea() const;
+    QRect placementWorldTarget(const SpritePlacement &placement) const;
+    QPoint placementFrontApproachTile(const SpritePlacement &placement) const;
     void drawClouds(QPainter &painter, const QSize &viewportSize) const;
-    void drawDecorations(QPainter &painter, bool foregroundLayer) const;
     void applyDecorationCollision();
     void clearInteractionArea(const QPoint &center, int radius);
     void preserveSpawnToExitRoute();
@@ -141,7 +143,9 @@ private:
     bool nearBossSanctumEntrance() const;
     bool nearSpiritTreasure() const;
     bool nearRegionalQuestObject() const;
+    bool playerIsOnApproachTile(const QPoint &tile) const;
     QPointF regionalQuestObjectPosition() const;
+    QPoint ganeshTempleEntranceTile() const;
     QPoint bossSanctumEntranceTile() const;
     QPoint dungeonEntranceTile() const;
     QString bossSanctumName() const;

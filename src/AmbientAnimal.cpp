@@ -3,6 +3,7 @@
 
 #include <QColor>
 #include <QDir>
+#include <QImage>
 #include <QPainter>
 #include <QPen>
 #include <QPolygon>
@@ -14,15 +15,32 @@ AmbientAnimal::AmbientAnimal(Kind kind, const QPoint &homeTile, const QVector<QP
       m_position(homeTile.x() * TileMap::TileSize, homeTile.y() * TileMap::TileSize),
       m_route(route),
       m_routeIndex(0),
+      m_routeDirection(1),
       m_waitTimerMs(700 + (homeTile.x() * 71 + homeTile.y() * 43) % 1700),
       m_phaseMs(0),
+      m_walkAnimationMs(0),
       m_moving(false),
       m_facingRight(true),
       m_directionRow(0)
 {
     if (m_route.isEmpty()) m_route << homeTile;
     if (!m_route.contains(homeTile)) m_route.prepend(homeTile);
-    m_routeIndex = qMax(0, m_route.indexOf(homeTile));
+
+    // Turn diagonal authored routes into explicit cardinal legs.  This keeps
+    // a vertical walk perfectly vertical and prevents a blocked animal from
+    // appearing to slide sideways while using an up/down animation row.
+    const QVector<QPoint> authoredRoute = m_route;
+    m_route.clear();
+    for (int index = 0; index < authoredRoute.size(); ++index) {
+        const QPoint current = authoredRoute.at(index);
+        const QPoint next = authoredRoute.at((index + 1) % authoredRoute.size());
+        if (m_route.isEmpty() || m_route.last() != current) m_route << current;
+        if (current.x() != next.x() && current.y() != next.y()) {
+            const QPoint verticalCorner(current.x(), next.y());
+            if (verticalCorner != current && verticalCorner != next) m_route << verticalCorner;
+        }
+    }
+    m_routeIndex = qMax(0, static_cast<int>(m_route.indexOf(homeTile)));
 }
 
 void AmbientAnimal::load(const QString &assetsRootPath)
@@ -34,7 +52,7 @@ void AmbientAnimal::load(const QString &assetsRootPath)
     case Kind::Cow: fileName = QStringLiteral("cow_sheet.png"); break;
     case Kind::Chicken: fileName = QStringLiteral("chicken_sheet.png"); break;
     case Kind::Bird: fileName = QStringLiteral("bird_sheet.png"); break;
-    case Kind::Goat:
+    case Kind::Goat: fileName = QStringLiteral("mountain_goat_sheet.png"); break;
     case Kind::Yak:
         return;
     }
@@ -42,6 +60,31 @@ void AmbientAnimal::load(const QString &assetsRootPath)
     QPixmap sheet(QDir(assetsRootPath).filePath(QStringLiteral("animals/%1").arg(fileName)));
     if (!sheet.isNull() && sheet.width() % 4 == 0 && sheet.height() % 4 == 0) {
         m_spriteSheet = sheet;
+        m_frameBounds.clear();
+        const QImage image = sheet.toImage().convertToFormat(QImage::Format_ARGB32);
+        const int frameWidth = image.width() / 4;
+        const int frameHeight = image.height() / 4;
+        for (int row = 0; row < 4; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                const QRect cell(column * frameWidth, row * frameHeight, frameWidth, frameHeight);
+                int left = cell.right();
+                int right = cell.left();
+                int top = cell.bottom();
+                int bottom = cell.top();
+                for (int y = cell.top(); y <= cell.bottom(); ++y) {
+                    for (int x = cell.left(); x <= cell.right(); ++x) {
+                        if (qAlpha(image.pixel(x, y)) <= 32) continue;
+                        left = qMin(left, x);
+                        right = qMax(right, x);
+                        top = qMin(top, y);
+                        bottom = qMax(bottom, y);
+                    }
+                }
+                m_frameBounds << (right >= left && bottom >= top
+                                      ? QRect(QPoint(left, top), QPoint(right, bottom))
+                                      : cell);
+            }
+        }
     }
 }
 
@@ -59,20 +102,26 @@ void AmbientAnimal::update(int deltaMs, const TileMap &tileMap, const QPointF &p
 {
     m_phaseMs = (m_phaseMs + deltaMs) % 120000;
     m_moving = false;
-    if (m_route.size() < 2) return;
+    if (m_route.size() < 2) {
+        m_walkAnimationMs = 0;
+        return;
+    }
 
     const QPointF playerDelta = center() - playerCenter;
     const double playerDistance2 = playerDelta.x() * playerDelta.x() + playerDelta.y() * playerDelta.y();
     if (playerDistance2 < 42.0 * 42.0 && m_kind != Kind::Bird) {
         m_waitTimerMs = qMax(m_waitTimerMs, 350);
+        m_walkAnimationMs = 0;
         return;
     }
     if (m_waitTimerMs > 0) {
         m_waitTimerMs = qMax(0, m_waitTimerMs - deltaMs);
+        m_walkAnimationMs = 0;
         return;
     }
 
-    const int targetIndex = (m_routeIndex + 1) % m_route.size();
+    const int routeSize = static_cast<int>(m_route.size());
+    const int targetIndex = (m_routeIndex + m_routeDirection + routeSize) % routeSize;
     const QPoint targetTile = m_route.at(targetIndex);
     const QPointF target(targetTile.x() * TileMap::TileSize, targetTile.y() * TileMap::TileSize);
     const QPointF delta = target - m_position;
@@ -81,6 +130,7 @@ void AmbientAnimal::update(int deltaMs, const TileMap &tileMap, const QPointF &p
         m_position = target;
         m_routeIndex = targetIndex;
         m_waitTimerMs = 900 + (targetTile.x() * 59 + targetTile.y() * 101) % 2300;
+        m_walkAnimationMs = 0;
         return;
     }
 
@@ -98,14 +148,17 @@ void AmbientAnimal::update(int deltaMs, const TileMap &tileMap, const QPointF &p
         candidate.ry() += direction * step;
         m_directionRow = direction > 0.0 ? 0 : 3;
     }
-    const QRectF feet(candidate.x() + 8.0, candidate.y() + 24.0, 16.0, 7.0);
-    if (m_kind != Kind::Bird && tileMap.collidesWithBlockedTile(feet)) {
-        m_routeIndex = targetIndex;
+    if (m_kind != Kind::Bird && tileMap.collidesWithBlockedTile(collisionRectAt(candidate))) {
+        // Walk back along the same cardinal leg instead of skipping to a
+        // different waypoint and creating an abrupt sideways detour.
+        m_routeDirection *= -1;
         m_waitTimerMs = 1400;
+        m_walkAnimationMs = 0;
         return;
     }
     m_position = candidate;
     m_moving = true;
+    m_walkAnimationMs = (m_walkAnimationMs + deltaMs) % 120000;
 }
 
 void AmbientAnimal::draw(QPainter &painter, const QPointF &cameraOffset) const
@@ -115,28 +168,41 @@ void AmbientAnimal::draw(QPainter &painter, const QPointF &cameraOffset) const
     if (!m_spriteSheet.isNull()) {
         const int frameWidth = m_spriteSheet.width() / 4;
         const int frameHeight = m_spriteSheet.height() / 4;
-        int frame = m_moving ? (m_phaseMs / 150) % 4 : 0;
-        if (m_kind == Kind::Bird) frame = (m_phaseMs / 125) % 4;
+        int frame = m_moving ? (m_walkAnimationMs / 120) % 4 : 0;
+        if (m_kind == Kind::Bird) frame = (m_phaseMs / 115) % 4;
         else if (m_kind == Kind::Chicken && !m_moving && (m_phaseMs / 500) % 5 == 0) frame = 2;
 
         QSizeF targetSize(52.0, 52.0);
         if (m_kind == Kind::Horse || m_kind == Kind::Cow) targetSize = QSizeF(60.0, 60.0);
-        else if (m_kind == Kind::Chicken) targetSize = QSizeF(48.0, 48.0);
+        else if (m_kind == Kind::Chicken) targetSize = QSizeF(40.0, 40.0);
+        else if (m_kind == Kind::Bird) targetSize = QSizeF(48.0, 48.0);
 
         const qreal hover = m_kind == Kind::Bird
                                 ? -3.0 + qSin(m_phaseMs / 110.0) * 1.5
                                 : 0.0;
-        const QRectF target(base.x() - targetSize.width() / 2.0,
-                            base.y() - targetSize.height() + 4.0 + hover,
-                            targetSize.width(), targetSize.height());
-        const QRectF source(frame * frameWidth, m_directionRow * frameHeight,
-                            frameWidth, frameHeight);
+        const int frameIndex = m_directionRow * 4 + frame;
+        const QRect source = m_frameBounds.value(frameIndex,
+                                                  QRect(frame * frameWidth,
+                                                        m_directionRow * frameHeight,
+                                                        frameWidth, frameHeight));
+        const qreal scale = qMin(targetSize.width() / frameWidth,
+                                 targetSize.height() / frameHeight);
+        const QSizeF visibleSize(source.width() * scale, source.height() * scale);
+        const qreal stepLift = m_moving && (frame == 1 || frame == 3) ? -1.25 : 0.0;
+        // Each AI-generated frame has different transparent padding.  Crop
+        // that padding and bottom-center the visible pixels so feet stay
+        // planted instead of jittering left/right between frames.
+        const QRectF target(base.x() - visibleSize.width() / 2.0,
+                            base.y() + 4.0 + hover + stepLift - visibleSize.height(),
+                            visibleSize.width(), visibleSize.height());
 
         painter.save();
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(20, 18, 15, m_kind == Kind::Bird ? 35 : 60));
-        const qreal shadowWidth = m_kind == Kind::Horse || m_kind == Kind::Cow ? 34.0 : 26.0;
+        const qreal shadowWidth = m_kind == Kind::Horse || m_kind == Kind::Cow
+                                      ? 34.0
+                                      : (m_kind == Kind::Chicken ? 19.0 : 26.0);
         painter.drawEllipse(QRectF(base.x() - shadowWidth / 2.0, base.y() - 3.0,
                                    shadowWidth, 7.0));
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
@@ -233,7 +299,27 @@ bool AmbientAnimal::isNear(const QPointF &point, double rangePixels) const
 }
 
 QPointF AmbientAnimal::center() const { return m_position + QPointF(16.0, 16.0); }
-QRectF AmbientAnimal::collisionRect() const { return QRectF(m_position.x() + 8.0, m_position.y() + 24.0, 16.0, 7.0); }
+QRectF AmbientAnimal::collisionRectAt(const QPointF &position) const
+{
+    qreal width = 19.0;
+    qreal height = 8.0;
+    if (m_kind == Kind::Chicken) {
+        width = 13.0;
+        height = 6.0;
+    } else if (m_kind == Kind::Dog) {
+        width = 21.0;
+    } else if (m_kind == Kind::Horse || m_kind == Kind::Cow || m_kind == Kind::Yak) {
+        width = 29.0;
+        height = 9.0;
+    } else if (m_kind == Kind::Bird) {
+        return QRectF();
+    }
+    return QRectF(position.x() + 16.0 - width / 2.0,
+                  position.y() + 30.0 - height,
+                  width, height);
+}
+
+QRectF AmbientAnimal::collisionRect() const { return collisionRectAt(m_position); }
 double AmbientAnimal::feetY() const { return collisionRect().bottom(); }
 bool AmbientAnimal::isGrounded() const { return m_kind != Kind::Bird; }
 
@@ -260,5 +346,18 @@ QString AmbientAnimal::interactionLine() const
     case Kind::Horse: return QStringLiteral("The horse flicks one ear toward you, then lowers its head to nose the grass.");
     case Kind::Cow: return QStringLiteral("The cow rings its little neck bell and regards you with calm, steady eyes.");
     case Kind::Goat: default: return QStringLiteral("The goat investigates your sleeve, decides it is not food, and returns to grazing.");
+    }
+}
+
+QString AmbientAnimal::portraitFile() const
+{
+    switch (m_kind) {
+    case Kind::Dog: return QStringLiteral("dog_sheet.png");
+    case Kind::Horse: return QStringLiteral("horse_sheet.png");
+    case Kind::Cow: return QStringLiteral("cow_sheet.png");
+    case Kind::Chicken: return QStringLiteral("chicken_sheet.png");
+    case Kind::Bird: return QStringLiteral("bird_sheet.png");
+    case Kind::Goat: return QStringLiteral("mountain_goat_sheet.png");
+    case Kind::Yak: default: return QStringLiteral("villager.png");
     }
 }

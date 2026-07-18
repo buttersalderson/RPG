@@ -50,6 +50,12 @@ add_executable(GauleyKoByatha
 
 target_link_libraries(GauleyKoByatha PRIVATE Qt6::Widgets Qt6::Multimedia)
 
+if(MSVC)
+    target_compile_options(GauleyKoByatha PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(GauleyKoByatha PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 include(CTest)
 if(BUILD_TESTING)
     add_executable(GauleyKoByathaTests
@@ -81,6 +87,11 @@ if(BUILD_TESTING)
     )
     target_include_directories(GauleyKoByathaTests PRIVATE src)
     target_link_libraries(GauleyKoByathaTests PRIVATE Qt6::Widgets)
+    if(MSVC)
+        target_compile_options(GauleyKoByathaTests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(GauleyKoByathaTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
     target_compile_definitions(GauleyKoByathaTests PRIVATE
         TEST_ASSETS_ROOT="${CMAKE_SOURCE_DIR}/assets"
     )

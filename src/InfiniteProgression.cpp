@@ -27,12 +27,17 @@ BossStats InfiniteProgression::statsForBossNumber(int bossNumber) const
     stats.bossId = boss.scriptedId(n);
     stats.displayName = boss.displayName;
     stats.level = n;
-    stats.maxHp = qRound(80.0 * std::pow(1.15, n - 1) * boss.hpScale);
-    stats.attack = qRound(10.0 * std::pow(1.10, n - 1) * boss.damageScale);
+    const int storyExponent = qMin(12, n - 1);
+    const int echoLevel = qMax(0, n - 13);
+    stats.maxHp = qBound(1, qRound(120.0 * std::pow(1.17, storyExponent) * boss.hpScale
+                                  * (1.0 + qMin(8.0, echoLevel * 0.085))), 6000);
+    stats.attack = qBound(1, qRound(12.0 * std::pow(1.10, storyExponent) * boss.damageScale
+                                   * (1.0 + qMin(1.5, echoLevel * 0.025))), 180);
     stats.defense = qMax(0, n / 4);
     stats.rewardKarma = 10;
-    stats.bulletCount = boss.attackPatterns.size() + n;
-    stats.bulletSpeed = 2.0 + (0.2 * (n - 1)) + boss.speedBonus;
+    stats.bulletCount = static_cast<int>(boss.attackPatterns.size()) + n;
+    stats.bulletSpeed = qMin(7.5, 2.35 + 0.22 * storyExponent + boss.speedBonus
+                             + qMin(2.0, echoLevel * 0.035));
     return stats;
 }
 

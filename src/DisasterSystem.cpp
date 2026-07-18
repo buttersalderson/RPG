@@ -10,9 +10,40 @@
 #include <QFont>
 #include <QPainter>
 #include <QPen>
+#include <QQueue>
+#include <QSet>
 #include <QtGlobal>
 #include <QRandomGenerator>
-#include <QtGlobal>
+
+namespace
+{
+QPoint reachableTileNear(const TileMap &tileMap, const QPoint &preferred)
+{
+    QQueue<QPoint> open;
+    QSet<QPoint> visited;
+    const QPoint start = tileMap.spawnTile();
+    open.enqueue(start);
+    visited.insert(start);
+    QPoint best = start;
+    int bestDistance = qAbs(start.x() - preferred.x()) + qAbs(start.y() - preferred.y());
+    const QPoint directions[]{QPoint(1, 0), QPoint(-1, 0), QPoint(0, 1), QPoint(0, -1)};
+    while (!open.isEmpty()) {
+        const QPoint current = open.dequeue();
+        const int distance = qAbs(current.x() - preferred.x()) + qAbs(current.y() - preferred.y());
+        if (distance < bestDistance) {
+            best = current;
+            bestDistance = distance;
+        }
+        for (const QPoint &direction : directions) {
+            const QPoint next = current + direction;
+            if (visited.contains(next) || tileMap.isBlockedAtTile(next)) continue;
+            visited.insert(next);
+            open.enqueue(next);
+        }
+    }
+    return best;
+}
+}
 
 DisasterSystem::DisasterSystem()
     : m_activeType(DisasterType::None),
@@ -22,6 +53,7 @@ DisasterSystem::DisasterSystem()
       m_boulderTimerMs(0),
       m_landslideHits(0),
       m_blizzardDamageStep(0),
+      m_triggerBoss(0),
       m_damageSoundRequested(false),
       m_rewardSoundRequested(false)
 {
@@ -29,11 +61,20 @@ DisasterSystem::DisasterSystem()
 
 void DisasterSystem::maybeStartForBoss(GameState &state, TileMap &tileMap)
 {
-    const int completedBoss = state.bossNumber() - 1;
-    if (m_activeType == DisasterType::None && completedBoss > 0 && completedBoss % 5 == 0
-        && state.lastDisasterBoss() != completedBoss) {
-        state.setLastDisasterBoss(completedBoss);
-        forceStart(typeForBoss(completedBoss), state, tileMap);
+    const int currentBoss = state.bossNumber();
+    int completedMilestone = 0;
+    // Handcrafted chapters jump 1 -> 4 -> 7 -> 10 -> 13, so checking only
+    // bossNumber - 1 silently skipped the boss-10 milestone. Endless routes
+    // still use the previous-number form after advancing through an exit.
+    if (currentBoss % 5 == 0 && state.currentScriptedBossDefeated()) {
+        completedMilestone = currentBoss;
+    } else if (currentBoss > 1 && (currentBoss - 1) % 5 == 0) {
+        completedMilestone = currentBoss - 1;
+    }
+    if (m_activeType == DisasterType::None && completedMilestone > 0
+        && state.lastDisasterBoss() != completedMilestone) {
+        forceStart(typeForBoss(completedMilestone), state, tileMap);
+        m_triggerBoss = completedMilestone;
     }
 }
 
@@ -46,6 +87,7 @@ void DisasterSystem::reset(GameState &state, TileMap &tileMap)
     m_boulderTimerMs = 0;
     m_landslideHits = 0;
     m_blizzardDamageStep = 0;
+    m_triggerBoss = 0;
     m_boulders.clear();
     m_damageSoundRequested = false;
     m_rewardSoundRequested = false;
@@ -56,6 +98,7 @@ void DisasterSystem::reset(GameState &state, TileMap &tileMap)
 void DisasterSystem::forceStart(DisasterType type, GameState &state, TileMap &tileMap)
 {
     tileMap.clearTemporaryDisasterTiles();
+    m_triggerBoss = 0;
     m_activeType = type;
     m_elapsedMs = 0;
     m_waterTimerMs = 0;
@@ -82,9 +125,9 @@ void DisasterSystem::update(int deltaMs, GameState &state, TileMap &tileMap, con
     m_elapsedMs += deltaMs;
     m_remainingMs -= deltaMs;
     if (m_activeType == DisasterType::Earthquake) updateEarthquake(state, tileMap, playerCenter);
-    else if (m_activeType == DisasterType::Flood) updateFlood(deltaMs, state, tileMap, playerCenter);
+    else if (m_activeType == DisasterType::Flood) updateFlood(deltaMs, state, tileMap, playerCenter, playerRect);
     else if (m_activeType == DisasterType::Blizzard) updateBlizzard(state, tileMap, playerCenter);
-    else if (m_activeType == DisasterType::Landslide) updateLandslide(deltaMs, state, playerRect);
+    else if (m_activeType == DisasterType::Landslide) updateLandslide(deltaMs, state, tileMap, playerRect);
 
     if (m_remainingMs <= 0) {
         if (m_activeType == DisasterType::Landslide) stop(state, tileMap, m_landslideHits < 3);
@@ -115,10 +158,16 @@ void DisasterSystem::stop(GameState &state, TileMap &tileMap, bool success)
         m_damageSoundRequested = true;
     }
 
+    // Mark the milestone only after the challenge actually resolves. If the
+    // player quits or changes maps halfway through, reset() leaves it pending
+    // so Continue cannot be used to erase the disaster permanently.
+    if (m_triggerBoss > 0) state.setLastDisasterBoss(m_triggerBoss);
+
     m_activeType = DisasterType::None;
     m_remainingMs = 0;
     m_elapsedMs = 0;
     m_boulders.clear();
+    m_triggerBoss = 0;
     tileMap.clearTemporaryDisasterTiles();
     state.setActiveDisasterName(QStringLiteral("None"));
 }
@@ -235,11 +284,20 @@ DisasterSystem::DisasterType DisasterSystem::typeForBoss(int bossNumber) const
 void DisasterSystem::prepareChallenge(TileMap &tileMap)
 {
     if (m_activeType == DisasterType::Earthquake) {
-        tileMap.markSafeZone(QPoint(qMax(2, tileMap.mapWidth() - 4), qMax(2, tileMap.mapHeight() - 4)));
+        const QPoint preferred(qMax(2, tileMap.mapWidth() - 4), qMax(2, tileMap.mapHeight() - 4));
+        tileMap.markSafeZone(reachableTileNear(tileMap, preferred));
     } else if (m_activeType == DisasterType::Flood) {
-        tileMap.markHighGrounds(QVector<QPoint>{QPoint(3, 3), QPoint(tileMap.mapWidth() - 4, 3), QPoint(tileMap.mapWidth() / 2, tileMap.mapHeight() - 4)});
+        const QVector<QPoint> preferred{QPoint(3, 3), QPoint(tileMap.mapWidth() - 4, 3),
+                                        QPoint(tileMap.mapWidth() / 2, tileMap.mapHeight() - 4)};
+        QVector<QPoint> reachable;
+        for (const QPoint &tile : preferred) {
+            const QPoint candidate = reachableTileNear(tileMap, tile);
+            if (!reachable.contains(candidate)) reachable << candidate;
+        }
+        tileMap.markHighGrounds(reachable);
     } else if (m_activeType == DisasterType::Blizzard) {
-        tileMap.markShelter(QPoint(tileMap.mapWidth() - 4, tileMap.mapHeight() / 2));
+        const QPoint preferred(tileMap.mapWidth() - 4, tileMap.mapHeight() / 2);
+        tileMap.markShelter(reachableTileNear(tileMap, preferred));
     }
 }
 
@@ -252,12 +310,13 @@ void DisasterSystem::updateEarthquake(GameState &state, TileMap &tileMap, const 
     }
 }
 
-void DisasterSystem::updateFlood(int deltaMs, GameState &state, TileMap &tileMap, const QPointF &playerCenter)
+void DisasterSystem::updateFlood(int deltaMs, GameState &state, TileMap &tileMap,
+                                 const QPointF &playerCenter, const QRectF &playerRect)
 {
     m_waterTimerMs += deltaMs;
     if (m_waterTimerMs >= 2000) {
         m_waterTimerMs = 0;
-        tileMap.expandWaterOnce();
+        tileMap.expandWaterOnce(playerRect.adjusted(-1.0, -1.0, 1.0, 1.0));
     }
     const QPoint tile = tileMap.tileFromWorldPoint(playerCenter);
     if (tileMap.tileAt(tile.x(), tile.y()) == TileMap::HighGroundTile) {
@@ -280,12 +339,13 @@ void DisasterSystem::updateBlizzard(GameState &state, TileMap &tileMap, const QP
     }
 }
 
-void DisasterSystem::updateLandslide(int deltaMs, GameState &state, const QRectF &playerRect)
+void DisasterSystem::updateLandslide(int deltaMs, GameState &state, const TileMap &tileMap,
+                                     const QRectF &playerRect)
 {
     m_boulderTimerMs += deltaMs;
     while (m_boulderTimerMs >= 500) {
         m_boulderTimerMs -= 500;
-        spawnBoulder();
+        spawnBoulder(tileMap, playerRect);
     }
     for (Boulder &boulder : m_boulders) {
         boulder.position.ry() += boulder.speed * deltaMs / 1000.0;
@@ -299,15 +359,25 @@ void DisasterSystem::updateLandslide(int deltaMs, GameState &state, const QRectF
             }
         }
     }
-    for (int i = m_boulders.size() - 1; i >= 0; --i) {
+    for (qsizetype cursor = m_boulders.size(); cursor > 0; --cursor) {
+        const qsizetype i = cursor - 1;
         if (m_boulders.at(i).position.y() > 900) m_boulders.removeAt(i);
     }
 }
 
-void DisasterSystem::spawnBoulder()
+void DisasterSystem::spawnBoulder(const TileMap &tileMap, const QRectF &playerRect)
 {
     Boulder b;
-    b.position = QPointF(QRandomGenerator::global()->bounded(40, 760), -20);
+    const double worldWidth = qMax(40, tileMap.worldPixelSize().width());
+    const double minX = qMax(20.0, playerRect.center().x() - 390.0);
+    const double maxX = qMin(worldWidth - 20.0, playerRect.center().x() + 390.0);
+    const double span = qMax(1.0, maxX - minX);
+    const double x = minX + QRandomGenerator::global()->generateDouble() * span;
+    // Spawn above the player's current world-space view rather than at y=-20
+    // for every map. Otherwise anyone in the lower half of a region could
+    // never be threatened by the landslide.
+    const double y = qMax(-20.0, playerRect.top() - 440.0);
+    b.position = QPointF(x, y);
     b.speed = 150.0 + (QRandomGenerator::global()->generateDouble() * 160.0);
     b.hit = false;
     m_boulders << b;
@@ -317,7 +387,7 @@ QString DisasterSystem::rewardItem() const
 {
     const int roll = static_cast<int>(QRandomGenerator::global()->bounded(3));
     if (roll == 0) return QStringLiteral("Sel Roti");
-    if (roll == 1) return QStringLiteral("Mala");
+    if (roll == 1) return QStringLiteral("Marigold Mala");
     return QStringLiteral("Khukuri");
 }
 

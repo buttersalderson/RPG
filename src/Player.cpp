@@ -383,8 +383,16 @@ void Player::attemptMove(const QPointF &delta, const TileMap &tileMap, const QVe
 {
     const auto isBlocked = [&](const QRectF &rect) {
         if (tileMap.collidesWithBlockedTile(rect)) return true;
+        const QRectF currentRect = collisionRect();
         for (const QRectF &blocker : dynamicBlockers) {
-            if (rect.intersects(blocker)) return true;
+            const QRectF nextOverlap = rect.intersected(blocker);
+            if (nextOverlap.isEmpty()) continue;
+            const QRectF currentOverlap = currentRect.intersected(blocker);
+            const qreal nextArea = nextOverlap.width() * nextOverlap.height();
+            const qreal currentArea = currentOverlap.width() * currentOverlap.height();
+            // If a moving actor happens to touch the player, allow movement
+            // that reduces the overlap; only movement deeper into it blocks.
+            if (currentOverlap.isEmpty() || nextArea > currentArea + 0.01) return true;
         }
         return false;
     };

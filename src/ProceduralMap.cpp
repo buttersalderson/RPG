@@ -49,8 +49,8 @@ void ProceduralMap::carveGuaranteedPath(QVector<QVector<int>> &tiles, int seed) 
         return;
     }
 
-    const int height = tiles.size();
-    const int width = tiles.first().size();
+    const int height = static_cast<int>(tiles.size());
+    const int width = static_cast<int>(tiles.first().size());
     int x = 2;
     int y = height / 2;
     const int exitX = width - 3;

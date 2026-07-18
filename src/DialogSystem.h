@@ -37,6 +37,7 @@ private:
     int m_characterTimerMs;
     bool m_active;
     bool m_finishedFlag;
+    bool m_portraitRequested;
     QPixmap m_portrait;
 
     QString currentLine() const;

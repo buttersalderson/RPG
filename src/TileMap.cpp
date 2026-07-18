@@ -556,8 +556,8 @@ bool TileMap::hasStructuralDecorationCollision(const QPoint &tile) const
     return m_structuralDecorationCollisionTiles.contains(tile);
 }
 
-int TileMap::mapWidth() const { return m_tiles.isEmpty() ? 0 : m_tiles.first().size(); }
-int TileMap::mapHeight() const { return m_tiles.size(); }
+int TileMap::mapWidth() const { return m_tiles.isEmpty() ? 0 : static_cast<int>(m_tiles.first().size()); }
+int TileMap::mapHeight() const { return static_cast<int>(m_tiles.size()); }
 QSize TileMap::worldPixelSize() const { return QSize(mapWidth() * TileSize, mapHeight() * TileSize); }
 QPoint TileMap::spawnTile() const { return m_spawnTile; }
 QPoint TileMap::exitTile() const { return m_exitTile; }
@@ -609,7 +609,7 @@ void TileMap::markShelter(const QPoint &tile)
     setTileAt(tile.x(), tile.y(), ShelterTile);
 }
 
-void TileMap::expandWaterOnce()
+void TileMap::expandWaterOnce(const QRectF &protectedWorldRect)
 {
     QVector<QPoint> additions;
     const QVector<QPoint> waters = waterTiles();
@@ -618,6 +618,12 @@ void TileMap::expandWaterOnce()
         for (const QPoint &dir : dirs) {
             const QPoint next = water + dir;
             const int id = tileAt(next.x(), next.y());
+            const QRectF tileRect(next.x() * TileSize, next.y() * TileSize,
+                                  TileSize, TileSize);
+            // Never flood the tiles currently occupied by the player's feet.
+            // Turning the ground under them into a blocked water tile made
+            // every attempted step collide, permanently trapping the player.
+            if (!protectedWorldRect.isEmpty() && tileRect.intersects(protectedWorldRect)) continue;
             if (id == GrassTile || id == DirtTile || id == TempleFloorTile || id == FlowerGrassTile || id == SnowTile) {
                 additions << next;
             }

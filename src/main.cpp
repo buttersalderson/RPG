@@ -14,6 +14,8 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("Gauley Ko Byatha"));
+    QCoreApplication::setApplicationName(QStringLiteral("GauleyKoByatha"));
 
     const QString bundledCinzel = QDir(QCoreApplication::applicationDirPath())
                                       .filePath(QStringLiteral("assets/fonts/Cinzel-Variable.ttf"));
@@ -65,6 +67,18 @@ int main(int argc, char *argv[])
                     for (int i = 0; i < 10; ++i) pressKey(Qt::Key_Z);
                 });
                 captureDelayMs = 2200;
+            } else if (captureScene.compare(QStringLiteral("worldscene"), Qt::CaseInsensitive) == 0) {
+                pressKey(Qt::Key_Return);
+                for (int i = 0; i < 5; ++i) pressKey(Qt::Key_Down);
+                pressKey(Qt::Key_Return);
+                // Dismiss the three-line arrival narration after the scene
+                // transition, spacing skip/advance presses like real input.
+                for (int i = 0; i < 6; ++i) {
+                    QTimer::singleShot(900 + i * 130, &window, [pressKey]() {
+                        pressKey(Qt::Key_Z);
+                    });
+                }
+                captureDelayMs = 1850;
             } else if (captureScene.compare(QStringLiteral("journal"), Qt::CaseInsensitive) == 0) {
                 pressKey(Qt::Key_Return);
                 for (int i = 0; i < 5; ++i) pressKey(Qt::Key_Down);

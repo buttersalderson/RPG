@@ -111,6 +111,7 @@ NPC::NPC()
       m_activityPhaseMs(0),
       m_moveSpeed(22.0),
       m_activity(Activity::Idle),
+      m_heldProp(HeldProp::None),
       m_isMoving(false),
       m_isSpriteSheet(false),
       m_directionRow(0)
@@ -139,6 +140,7 @@ NPC::NPC(const QString &name,
       m_activityPhaseMs(0),
       m_moveSpeed(22.0),
       m_activity(Activity::Idle),
+      m_heldProp(HeldProp::None),
       m_isMoving(false),
       m_isSpriteSheet(false),
       m_directionRow(0)
@@ -165,10 +167,22 @@ void NPC::setRoutine(const QVector<QPoint> &route, Activity activity, double spe
     m_route = route;
     if (m_route.isEmpty()) m_route << m_tilePosition;
     if (!m_route.contains(m_tilePosition)) m_route.prepend(m_tilePosition);
-    m_routeIndex = qMax(0, m_route.indexOf(m_tilePosition));
+    m_routeIndex = qMax(0, static_cast<int>(m_route.indexOf(m_tilePosition)));
     m_activity = activity;
+    if (m_heldProp == HeldProp::None) {
+        if (activity == Activity::Sweep) m_heldProp = HeldProp::Broom;
+        else if (activity == Activity::TendHerbs) m_heldProp = HeldProp::HerbBasket;
+        else if (activity == Activity::Hammer) m_heldProp = HeldProp::Hammer;
+        else if (activity == Activity::Pray) m_heldProp = HeldProp::PrayerMala;
+        else if (activity == Activity::Carry) m_heldProp = HeldProp::TravelPack;
+    }
     m_moveSpeed = qBound(10.0, speedPixelsPerSecond, 44.0);
     m_waitTimerMs = 800 + (m_tilePosition.x() * 97 + m_tilePosition.y() * 53) % 1200;
+}
+
+void NPC::setHeldProp(HeldProp prop)
+{
+    m_heldProp = prop;
 }
 
 void NPC::update(int deltaMs, const TileMap &tileMap, const QPointF &playerCenter)
@@ -182,6 +196,17 @@ void NPC::update(int deltaMs, const TileMap &tileMap, const QPointF &playerCente
 
     const QPointF playerDelta = center() - playerCenter;
     if (playerDelta.x() * playerDelta.x() + playerDelta.y() * playerDelta.y() < 58.0 * 58.0) {
+        // A villager who pauses for the player should look toward them instead
+        // of staring down their old route. This small response gives routine
+        // actors noticeably more presence during conversation.
+        if (m_isSpriteSheet) {
+            const QPointF towardPlayer = playerCenter - center();
+            if (qAbs(towardPlayer.x()) > qAbs(towardPlayer.y())) {
+                m_directionRow = towardPlayer.x() < 0.0 ? 1 : 2;
+            } else {
+                m_directionRow = towardPlayer.y() < 0.0 ? 3 : 0;
+            }
+        }
         m_waitTimerMs = qMax(m_waitTimerMs, 450);
         return;
     }
@@ -190,7 +215,7 @@ void NPC::update(int deltaMs, const TileMap &tileMap, const QPointF &playerCente
         return;
     }
 
-    const int targetIndex = (m_routeIndex + 1) % m_route.size();
+    const int targetIndex = (m_routeIndex + 1) % static_cast<int>(m_route.size());
     const QPoint targetTile = m_route.at(targetIndex);
     const QPointF target(targetTile.x() * TileMap::TileSize, targetTile.y() * TileMap::TileSize);
     const QPointF delta = target - m_worldPosition;
@@ -251,6 +276,37 @@ void NPC::draw(QPainter &painter, const QPointF &cameraOffset) const
     painter.setBrush(QColor(20, 18, 14, 70));
     painter.drawEllipse(QRect(target.center().x() - 11, target.bottom() - 5 + stepBob, 22, 8));
 
+    // Loads that belong behind the shoulders are drawn before the character.
+    // The former single brown square sat on top of the sprite and looked like
+    // a UI placeholder rather than something a villager was carrying.
+    if (m_heldProp == HeldProp::Firewood) {
+        painter.setPen(QPen(QColor(65, 39, 22), 2));
+        const QPoint shoulder = target.center() + QPoint(-7, -7);
+        for (int i = 0; i < 4; ++i) {
+            const QPoint start = shoulder + QPoint(-5 + i * 3, -7 + (i % 2) * 2);
+            painter.drawLine(start, start + QPoint(12, 24));
+            painter.setBrush(QColor(151, 93, 44));
+            painter.drawEllipse(QRect(start.x() - 2, start.y() - 2, 5, 4));
+        }
+    } else if (m_heldProp == HeldProp::GrainSack) {
+        const QRect sack(target.right() - 13, target.center().y() - 2, 17, 23);
+        painter.setPen(QPen(QColor(92, 67, 38), 2));
+        painter.setBrush(QColor(190, 154, 92));
+        painter.drawRoundedRect(sack, 5, 6);
+        painter.drawLine(sack.topLeft() + QPoint(3, 4), sack.topRight() + QPoint(-3, 4));
+    } else if (m_heldProp == HeldProp::TravelPack) {
+        const int packX = target.right() - 11;
+        const int packY = target.center().y() - 3;
+        QPolygon pack;
+        pack << QPoint(packX - 3, packY) << QPoint(packX + 10, packY + 1)
+             << QPoint(packX + 7, packY + 20) << QPoint(packX, packY + 19);
+        painter.setPen(QPen(QColor(82, 51, 27), 2));
+        painter.setBrush(QColor(153, 101, 48));
+        painter.drawPolygon(pack);
+        painter.setPen(QPen(QColor(205, 151, 73), 1));
+        for (int y = 5; y <= 15; y += 5) painter.drawLine(packX - 1, packY + y, packX + 8, packY + y + 1);
+    }
+
     if (m_startsBattle && m_auraColor.isValid()) {
         QColor outer = m_auraColor;
         outer.setAlpha(32);
@@ -310,50 +366,62 @@ void NPC::draw(QPainter &painter, const QPointF &cameraOffset) const
         painter.drawEllipse(markerRect);
     }
 
-    if (!m_isMoving && m_activity == Activity::Sweep) {
+    if (!m_isMoving && m_heldProp == HeldProp::Broom) {
         const int sway = static_cast<int>(qRound(qSin(m_activityPhaseMs / 230.0) * 5.0));
-        painter.setPen(QPen(QColor(105, 70, 35), 3));
-        painter.drawLine(target.center() + QPoint(8, 4), target.bottomRight() + QPoint(-2 + sway, 5));
-        painter.setPen(QPen(QColor(194, 154, 80), 2));
-        painter.drawLine(target.bottomRight() + QPoint(-9 + sway, 4), target.bottomRight() + QPoint(4 + sway, 4));
-    } else if (!m_isMoving && m_activity == Activity::TendHerbs) {
+        const QPoint hand = target.center() + QPoint(7, 3);
+        const QPoint bristles = target.bottomRight() + QPoint(-3 + sway, 5);
+        painter.setPen(QPen(QColor(112, 75, 39), 2));
+        painter.drawLine(hand, bristles + QPoint(0, -3));
+        painter.setPen(QPen(QColor(205, 166, 93), 3));
+        painter.drawLine(bristles + QPoint(-7, 0), bristles + QPoint(6, 0));
+        painter.drawLine(bristles + QPoint(-5, 3), bristles + QPoint(5, 3));
+    } else if (!m_isMoving && m_heldProp == HeldProp::HerbBasket) {
+        const QRect basket(target.center().x() + 3, target.center().y() + 5, 15, 10);
+        painter.setPen(QPen(QColor(91, 57, 29), 1));
+        painter.setBrush(QColor(169, 111, 48));
+        painter.drawRoundedRect(basket, 3, 3);
+        painter.drawArc(basket.adjusted(2, -6, -2, 3), 0, 180 * 16);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(74, 150, 66));
-        painter.drawEllipse(target.bottomLeft() + QPoint(7, 0), 4, 2);
-        painter.drawEllipse(target.bottomLeft() + QPoint(13, -2), 4, 2);
-    } else if (!m_isMoving && m_activity == Activity::Hammer) {
+        painter.setBrush(QColor(68, 139, 63));
+        painter.drawEllipse(basket.topLeft() + QPoint(4, -2), 4, 3);
+        painter.drawEllipse(basket.topLeft() + QPoint(10, -3), 4, 3);
+    } else if (!m_isMoving && m_heldProp == HeldProp::Hammer) {
         const int lift = (m_activityPhaseMs / 220) % 3 == 0 ? -8 : 0;
-        painter.setPen(QPen(QColor(90, 65, 45), 3));
-        painter.drawLine(target.center() + QPoint(7, 2), target.center() + QPoint(13, -5 + lift));
-        painter.setPen(QPen(QColor(220, 205, 180), 4));
-        painter.drawLine(target.center() + QPoint(9, -7 + lift), target.center() + QPoint(17, -3 + lift));
+        const QPoint hand = target.center() + QPoint(7, 3);
+        const QPoint head = target.center() + QPoint(13, -5 + lift);
+        painter.setPen(QPen(QColor(96, 63, 35), 2));
+        painter.drawLine(hand, head);
+        painter.setPen(QPen(QColor(188, 193, 190), 4));
+        painter.drawLine(head + QPoint(-4, -2), head + QPoint(5, 2));
         if (lift == 0) {
             painter.setPen(QPen(QColor(255, 190, 70), 2));
             painter.drawPoint(target.bottomRight() + QPoint(-3, -8));
             painter.drawPoint(target.bottomRight() + QPoint(2, -12));
         }
-    } else if (!m_isMoving && m_activity == Activity::Pray) {
-        const int pulse = 3 + (m_activityPhaseMs / 260) % 3;
-        painter.setPen(QPen(QColor(235, 190, 75, 180), 1));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawEllipse(target.topRight() + QPoint(-6, 12), pulse, pulse);
-    } else if (m_activity == Activity::Carry && !m_isSpriteSheet) {
-        // Generic walk sheets already include a shoulder bag. Only static
-        // named sprites receive this small woven doko-style load.
-        const int basketX = target.right() - 12;
-        const int basketY = target.center().y() + 2;
-        painter.setPen(QPen(QColor(92, 57, 29), 2));
-        painter.drawLine(target.center() + QPoint(1, -8), QPoint(basketX + 2, basketY + 2));
-        QPolygon basket;
-        basket << QPoint(basketX - 4, basketY)
-               << QPoint(basketX + 8, basketY)
-               << QPoint(basketX + 5, basketY + 13)
-               << QPoint(basketX - 1, basketY + 13);
-        painter.setBrush(QColor(166, 112, 52));
-        painter.drawPolygon(basket);
-        painter.setPen(QPen(QColor(112, 72, 34), 1));
-        painter.drawLine(basketX - 2, basketY + 4, basketX + 7, basketY + 4);
-        painter.drawLine(basketX - 1, basketY + 8, basketX + 6, basketY + 8);
+    } else if (!m_isMoving && m_heldProp == HeldProp::PrayerMala) {
+        const QPoint hands = target.center() + QPoint(7, 5);
+        painter.setPen(QPen(QColor(207, 164, 73), 2));
+        for (int i = 0; i < 6; ++i) {
+            const int x = hands.x() - 5 + i * 2;
+            const int y = hands.y() + qAbs(3 - i);
+            painter.drawPoint(x, y);
+        }
+        painter.setPen(QPen(QColor(170, 53, 38), 2));
+        painter.drawLine(hands + QPoint(5, 3), hands + QPoint(5, 8));
+    } else if (!m_isMoving && m_heldProp == HeldProp::TeaTray) {
+        const QPoint hand = target.center() + QPoint(7, 7);
+        painter.setPen(QPen(QColor(99, 61, 29), 2));
+        painter.drawLine(hand + QPoint(-7, 3), hand + QPoint(10, 3));
+        painter.setBrush(QColor(177, 102, 43));
+        painter.drawRect(QRect(hand.x() + 1, hand.y() - 2, 6, 5));
+        painter.setPen(QPen(QColor(225, 202, 145), 1));
+        painter.drawArc(QRect(hand.x() + 5, hand.y() - 1, 5, 4), -90 * 16, 180 * 16);
+    }
+
+    if (m_heldProp == HeldProp::Firewood || m_heldProp == HeldProp::GrainSack
+        || m_heldProp == HeldProp::TravelPack) {
+        painter.setPen(QPen(QColor(91, 59, 34), 1));
+        painter.drawLine(target.center() + QPoint(-5, -8), target.center() + QPoint(7, 10));
     }
 
     painter.restore();
@@ -376,23 +444,62 @@ QRectF NPC::collisionRect() const { return QRectF(m_worldPosition.x() + 7.0, m_w
 double NPC::feetY() const { return collisionRect().bottom(); }
 NPC::Role NPC::role() const { return m_role; }
 bool NPC::startsBattle() const { return m_startsBattle; }
+NPC::HeldProp NPC::heldProp() const { return m_heldProp; }
 
 QStringList NPC::dialogForState(const GameState &state) const
 {
     QStringList lines;
     if (state.newGamePlusCycle() > 0) {
-        lines << QStringLiteral("Hajur... I know that face. Strange, isn't it? The road feels new, but you have walked it before.");
+        lines << (m_role == Role::Elder
+                      ? QStringLiteral("You carry yesterday in your eyes. I will not ask how; mountain roads keep stranger secrets than people do.")
+                      : (m_role == Role::Monk
+                             ? QStringLiteral("I dreamed this conversation once. In the dream you already knew where the bell was broken.")
+                             : QStringLiteral("Hajur... have we met? You look at this village like someone remembering a room they just entered.")));
     }
     if (state.totalBossKills() >= 3) {
-        lines << QStringLiteral("Word travels fast in the hills. Three guardians did not return from meeting you. People are frightened, sathi.");
+        if (m_name == QStringLiteral("Grandmother Maya")) {
+            lines << QStringLiteral("I will still pour your chiya, but I will not sweeten the truth: too many spirits have failed to return from your road.");
+        } else if (m_role == Role::Monk) {
+            lines << QStringLiteral("I ring once for each guardian who did not return. Lately the morning prayer takes longer.");
+        } else if (m_name == QStringLiteral("Blacksmith Birkha")) {
+            lines << QStringLiteral("Steel solves some troubles. If it becomes your answer to every trouble, it eventually points home.");
+        } else {
+            lines << QStringLiteral("The tea shops lower their voices when your name comes up. In a small village, that silence is louder than gossip.");
+        }
     } else if (state.totalBossSpares() >= 3) {
-        lines << QStringLiteral("Namaste! You are the traveler who lets angry spirits go home, ho? Come, warm yourself.");
+        if (m_name == QStringLiteral("Herbalist Pema")) {
+            lines << QStringLiteral("Good news has quick feet. I heard you let another guardian go home before my kettle even boiled.");
+        } else if (m_name == QStringLiteral("Kaji")) {
+            lines << QStringLiteral("Even my wet firewood caught this morning. Perhaps the spirits are finally done sulking at us.");
+        } else if (m_role == Role::Elder) {
+            lines << QStringLiteral("Mercy does not make the road soft. It means you walked the hard part without becoming hard yourself.");
+        } else {
+            lines << QStringLiteral("People say the angry spirits leave your path alive. That story is welcome beside any hearth.");
+        }
     }
 
     if (state.karma() < -30) {
-        lines << QStringLiteral("यो के गर्नुभयो, हजुर? Even the sky has turned red, and nobody's children will play outside.");
+        lines << (m_role == Role::Elder
+                      ? QStringLiteral("What have you done, hajur? Even the sky has turned red, and the children come indoors before sunset.")
+                      : QStringLiteral("I want to believe the road has been unfair to you. Still, I will keep a little distance today, la?"));
     } else if (state.karma() > 30) {
-        lines << QStringLiteral("तपाईंलाई धेरै धन्यवाद। Flowers are growing beside the road again; the whole village feels it.");
+        lines << (m_role == Role::QuestGiver
+                      ? QStringLiteral("You finish the work people quietly hope someone else will do. Dhanyabad; the village notices.")
+                      : QStringLiteral("Flowers are returning beside the road. Nobody agrees why, but everyone smiles when you pass them."));
+    }
+
+    if (m_name == QStringLiteral("Sani")
+        && state.hasCompletedSideQuest(QStringLiteral("area1_temple_offering"))) {
+        lines << QStringLiteral("Pema has stopped counting the offering bowls twice. I have not told her I noticed; let her keep some dignity, hai?");
+    } else if (m_name == QStringLiteral("Tsering")
+               && state.hasCompletedSideQuest(QStringLiteral("area2_repair_shrine"))) {
+        lines << QStringLiteral("The repaired shrine held through last night's wind. Birkha says it was his ironwork. The rest of us know who fetched the ore.");
+    } else if (m_name == QStringLiteral("Woodcutter Lhakpa")
+               && state.hasCompletedSideQuest(QStringLiteral("area3_investigate_spirit"))) {
+        lines << QStringLiteral("No knocking at my window since you visited the stupa. I am calling that proof and refusing all arguments.");
+    } else if (m_name == QStringLiteral("Caretaker Dolma")
+               && state.hasCompletedSideQuest(QStringLiteral("area4_rescue_pilgrim"))) {
+        lines << QStringLiteral("The rescued pilgrim snores beside the stove. It is an ugly sound, and today it is my favorite one.");
     }
 
     if (!state.lastLoreMessage().isEmpty() && m_role == Role::Elder) {

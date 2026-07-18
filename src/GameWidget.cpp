@@ -32,6 +32,7 @@
 #include <QPolygon>
 #include <QRadialGradient>
 #include <QScreen>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QVector>
 #include <QMap>
@@ -84,6 +85,15 @@ QFont soulFont(int pointSize, int weight = QFont::Normal, double tracking = 0.0)
     return font;
 }
 
+QString writableSaveFolder()
+{
+    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (!appData.isEmpty() && QDir().mkpath(appData)) return appData;
+    // Portable/development fallback. Installed builds normally use AppData so
+    // saving does not depend on write permission beside the executable.
+    return QCoreApplication::applicationDirPath();
+}
+
 void drawParchmentSheet(QPainter &painter, const QRect &rect)
 {
     painter.save();
@@ -126,7 +136,7 @@ void drawParchmentSheet(QPainter &painter, const QRect &rect)
 GameWidget::GameWidget(QWidget *parent)
     : QWidget(parent),
       m_assetsRootPath(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("assets"))),
-      m_saveFolderPath(QCoreApplication::applicationDirPath()),
+      m_saveFolderPath(writableSaveFolder()),
       m_overworldScene(m_gameState, m_disasterSystem),
       m_battleSystem(m_gameState),
       m_sceneMode(SceneMode::MainMenu),
@@ -157,6 +167,17 @@ GameWidget::GameWidget(QWidget *parent)
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
+
+    // Preserve journeys from portable builds that stored their save beside
+    // the executable. Copy once; never overwrite a newer AppData save.
+    const QString legacySave = QDir(QCoreApplication::applicationDirPath())
+                                   .filePath(QStringLiteral("world_remembers.json"));
+    const QString currentSave = QDir(m_saveFolderPath).filePath(QStringLiteral("world_remembers.json"));
+    if (QFileInfo(legacySave).absoluteFilePath() != QFileInfo(currentSave).absoluteFilePath()
+        && QFile::exists(legacySave) && !QFile::exists(currentSave)
+        && !QFile::copy(legacySave, currentSave)) {
+        qWarning() << "Could not migrate legacy save to" << currentSave;
+    }
 
     loadMenuBackground();
 
@@ -424,10 +445,15 @@ void GameWidget::drawGameWorld(QPainter &painter)
 {
     const QSize gameSize(WindowWidth, WindowHeight);
 
+    painter.save();
+    int shakeOffset = 0;
     if (m_damageShakeMs > 0) {
-        const int offset = (m_damageShakeMs / 40) % 2 == 0 ? 3 : -3;
-        painter.translate(offset, 0);
+        shakeOffset += (m_damageShakeMs / 40) % 2 == 0 ? 3 : -3;
     }
+    if (m_sceneMode == SceneMode::Overworld) {
+        shakeOffset += m_disasterSystem.screenShakeOffset();
+    }
+    painter.translate(shakeOffset, 0);
 
     if (m_sceneMode == SceneMode::MainMenu) {
         drawMainMenu(painter);
@@ -449,6 +475,10 @@ void GameWidget::drawGameWorld(QPainter &painter)
         drawGameOver(painter);
     }
 
+    painter.restore();
+
+    // Dialog, travel, and fade overlays stay anchored to the viewport even
+    // while the world shakes from an impact or earthquake.
     m_dialogSystem.draw(painter, gameSize);
     drawMapTravelClouds(painter);
     drawFade(painter);
@@ -819,7 +849,8 @@ void GameWidget::drawPanel(QPainter &painter, const QRect &rect, int alpha)
     painter.restore();
 }
 
-void GameWidget::drawMenuButton(QPainter &painter, const QRect &rect, const QString &text, bool selected, const QString &subText)
+void GameWidget::drawMenuButton(QPainter &painter, const QRect &rect, const QString &text, bool selected,
+                                const QString &subText, int titlePointSize)
 {
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
@@ -863,7 +894,8 @@ void GameWidget::drawMenuButton(QPainter &painter, const QRect &rect, const QStr
     painter.drawPolygon(rightDiamond);
 
     painter.setPen(selected ? QColor(255, 237, 193) : QColor(226, 224, 218));
-    painter.setFont(soulFont(subText.isEmpty() ? 19 : 17, QFont::DemiBold, selected ? 0.8 : 0.35));
+    const int resolvedTitleSize = titlePointSize > 0 ? titlePointSize : (subText.isEmpty() ? 19 : 17);
+    painter.setFont(soulFont(resolvedTitleSize, QFont::DemiBold, selected ? 0.8 : 0.35));
     painter.drawText(subText.isEmpty() ? rect : rect.adjusted(0, 2, 0, -13), Qt::AlignCenter, text);
 
     if (!subText.isEmpty()) {
@@ -1052,7 +1084,10 @@ void GameWidget::drawCharacterCreator(QPainter &painter)
     };
 
     for (int i = 0; i < rowTexts.size(); ++i) {
-        drawMenuButton(painter, creatorRowRect(i), rowTexts.at(i), i == m_creatorIndex, rowHelp.at(i));
+        // Creator labels can include long localized outfit/avatar names. Keep
+        // them inside the ornaments and above their help line at 800x600.
+        drawMenuButton(painter, creatorRowRect(i), rowTexts.at(i), i == m_creatorIndex,
+                       rowHelp.at(i), 14);
     }
 
     painter.setPen(QColor(240, 236, 220));
@@ -1069,12 +1104,12 @@ void GameWidget::drawSettings(QPainter &painter)
     drawPanel(painter, panel, 218);
 
     painter.setPen(QColor(255, 245, 215));
-    painter.setFont(QFont(QStringLiteral("Arial"), 28, QFont::Bold));
+    painter.setFont(soulFont(25, QFont::DemiBold, 0.7));
     painter.drawText(QRect(0, 115, WindowWidth, 50), Qt::AlignCenter, QStringLiteral("Settings / Controls"));
 
-    painter.setFont(QFont(QStringLiteral("Arial"), 13));
+    painter.setFont(QFont(QStringLiteral("Arial"), 11));
     painter.setPen(QColor(230, 234, 230));
-    painter.drawText(QRect(155, 185, WindowWidth - 310, 210),
+    painter.drawText(QRect(155, 180, WindowWidth - 310, 226),
                      Qt::AlignLeft | Qt::TextWordWrap,
                      QStringLiteral("Move: WASD or Arrow Keys\n"
                                     "Talk / Confirm: Z, Enter, or E\n"
@@ -1140,11 +1175,6 @@ void GameWidget::drawFade(QPainter &painter)
     }
 
     painter.fillRect(QRect(0, 0, WindowWidth, WindowHeight), QColor(0, 0, 0, static_cast<int>(alpha * 255.0)));
-}
-
-void GameWidget::drawDamageShake(QPainter &painter)
-{
-    Q_UNUSED(painter);
 }
 
 void GameWidget::startNewGame()
@@ -1239,16 +1269,18 @@ void GameWidget::applyCharacterCreatorAndStart()
             QStringLiteral("player_male.png"));
         return;
     }
+    // Let the player arrive, observe, and choose whom to trust. The previous
+    // opening had Maya explain the entire mythology before the village had a
+    // chance to feel like a real place.
     m_dialogSystem.startDialog(
-        QStringLiteral("Grandmother Maya"),
+        QStringLiteral("Dorje Bell Village"),
         QStringList{
-            QStringLiteral("%1, come sit close. This damp wind gets into the bones, hai? Have some chiya while I tell you why the bell has gone quiet.")
+            QStringLiteral("After three days beneath monsoon clouds, %1 reaches a village of wet stone lanes, smoking kitchens, and prayer flags heavy with rain.")
                 .arg(m_gameState.playerName()),
-            QStringLiteral("In these hills, four villages made four promises: share food, give shelter, speak truth, and never leave a traveler lost on the road."),
-            QStringLiteral("Then the Long Monsoon came. Paths broke, families scattered, and little by little we forgot. The Memory Bell cracked; the guardians believed we had abandoned them."),
-            QStringLiteral("Put those promises right before you enter their sanctums. Fight if you must, show mercy if you can—but listen first, la?")
+            QStringLiteral("The evening bell should be sounding. Instead, one cracked note rolls down from the pine ridge, and every conversation pauses for a breath."),
+            QStringLiteral("Nobody rushes to explain it. Walk the village, listen to the people at work, and begin with whoever seems willing to talk.")
         },
-        QStringLiteral("grandmother_maya.png"));
+        QString());
 }
 
 void GameWidget::continueGame()
@@ -1403,8 +1435,12 @@ void GameWidget::finishBattleIfNeeded()
                                    m_battleSystem.enemyPortraitFile());
     }
 
-    saveMemory();
     returnToOverworldAfterBattle();
+    // resumeAfterBattle applies chapter endings, Spirit Realm blessings,
+    // dungeon rewards, and guardian-clear state. Persist after those changes
+    // so closing the game during the result dialog cannot lose the reward or
+    // leave New Game+ permanently locked.
+    saveMemory();
 }
 
 void GameWidget::returnToOverworldAfterBattle()
