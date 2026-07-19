@@ -22,6 +22,10 @@ add_executable(GauleyKoByatha
     src/GameState.cpp
     src/BossCatalog.h
     src/BossCatalog.cpp
+    src/BossHierarchy.h
+    src/BossHierarchy.cpp
+    src/DamageSystem.h
+    src/DamageSystem.cpp
     src/TileMap.h
     src/TileMap.cpp
     src/OverworldScene.h
@@ -64,6 +68,10 @@ if(BUILD_TESTING)
         src/GameState.cpp
         src/BossCatalog.h
         src/BossCatalog.cpp
+        src/BossHierarchy.h
+        src/BossHierarchy.cpp
+        src/DamageSystem.h
+        src/DamageSystem.cpp
         src/TileMap.h
         src/TileMap.cpp
         src/OverworldScene.h
@@ -108,3 +116,9 @@ add_custom_command(TARGET GauleyKoByatha POST_BUILD
         "${CMAKE_SOURCE_DIR}/assets"
         "$<TARGET_FILE_DIR:GauleyKoByatha>/assets"
 )
+
+# Portable Windows package layout. Qt runtime DLLs are added afterward by
+# tools/package_windows.ps1 using Qt's official deployment utility.
+install(TARGETS GauleyKoByatha RUNTIME DESTINATION .)
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets" DESTINATION .)
+install(FILES "${CMAKE_SOURCE_DIR}/README.md" DESTINATION .)

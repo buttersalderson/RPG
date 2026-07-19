@@ -1068,7 +1068,7 @@ void GameWidget::drawCharacterCreator(QPainter &painter)
         QStringLiteral("Name: %1").arg(shownName),
         QStringLiteral("Avatar: < %1 >").arg(avatarNames().at(qBound(0, m_creatorAvatarIndex, static_cast<int>(avatarNames().size()) - 1))),
         QStringLiteral("Skin tone: < %1 >").arg(skinNames().at(qBound(0, m_creatorSkinIndex, static_cast<int>(skinNames().size()) - 1))),
-        QStringLiteral("Clothes: < %1 >").arg(outfitNames().at(qBound(0, m_creatorOutfitIndex, static_cast<int>(outfitNames().size()) - 1))),
+        QStringLiteral("Outfit: < %1 >").arg(outfitNames().at(qBound(0, m_creatorOutfitIndex, static_cast<int>(outfitNames().size()) - 1))),
         QStringLiteral("Hair shade: < %1 >").arg(hairNames().at(qBound(0, m_creatorHairIndex, static_cast<int>(hairNames().size()) - 1))),
         QStringLiteral("Begin Journey"),
         QStringLiteral("Back to Main Menu")
@@ -1077,7 +1077,7 @@ void GameWidget::drawCharacterCreator(QPainter &painter)
         QStringLiteral("type letters, Backspace deletes"),
         QStringLiteral("choose your base character"),
         QStringLiteral("Left/Right or mouse changes skin tone"),
-        QStringLiteral("Left/Right or mouse changes outfit color"),
+        QStringLiteral("Left/Right loads a different clothing PNG"),
         QStringLiteral("Left/Right or mouse changes hair shade"),
         QStringLiteral("save character and start game"),
         QStringLiteral("return without starting")

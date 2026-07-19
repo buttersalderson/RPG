@@ -56,6 +56,7 @@ private:
     QPointF m_cameraOffset;
     Direction m_direction;
     Direction m_lastDirection;   // used to reset frame when turning
+    Direction m_lastPressedDirection; // resolves diagonal keyboard input without row flicker
     int m_frame;
     int m_animationTimerMs;
     int m_stepFrameCounter;

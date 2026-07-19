@@ -762,7 +762,6 @@ void OverworldScene::rebuildNpcs()
 
     }
 
-    using HeldProp = NPC::HeldProp;
     for (NPC &npc : m_npcs) {
         if (m_loadedAreaNumber == 1) {
             if (npc.name() == QStringLiteral("Dorje")) npc.setRoutine({QPoint(11, 18), QPoint(14, 18)}, NPC::Activity::Walk, 20.0);
@@ -785,19 +784,6 @@ void OverworldScene::rebuildNpcs()
             else if (npc.name() == QStringLiteral("Caretaker Dolma")) npc.setRoutine({QPoint(24, 14), QPoint(20, 14), QPoint(20, 10), QPoint(24, 10)}, NPC::Activity::Pray, 17.0);
         }
 
-        // Props reflect each person's work instead of giving every carrier the
-        // same floating brown box.
-        if (npc.name() == QStringLiteral("Kaji") || npc.name() == QStringLiteral("Woodcutter Lhakpa")) {
-            npc.setHeldProp(HeldProp::Firewood);
-        } else if (npc.name() == QStringLiteral("Tsering")) {
-            npc.setHeldProp(HeldProp::GrainSack);
-        } else if (npc.name() == QStringLiteral("Lodgekeeper Nima")) {
-            npc.setHeldProp(HeldProp::TeaTray);
-        } else if (npc.name() == QStringLiteral("Dorje") && m_loadedAreaNumber == 2) {
-            npc.setHeldProp(HeldProp::TravelPack);
-        } else if (npc.name() == QStringLiteral("Pilgrim Tashi")) {
-            npc.setHeldProp(HeldProp::TravelPack);
-        }
         npc.load(m_assetsRootPath);
     }
 

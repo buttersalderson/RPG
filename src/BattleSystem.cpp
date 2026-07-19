@@ -4,6 +4,7 @@
 */
 
 #include "BattleSystem.h"
+#include "DamageSystem.h"
 #include "GameState.h"
 
 #include <QDebug>
@@ -89,9 +90,11 @@ void BattleSystem::startBattle(bool scriptedBossBattle, bool dungeonMinibossBatt
     m_attackMarkerVelocity = 1.18 + qMin(0.62, m_state.bossNumber() * 0.04);
     m_heartPosition = m_dodgeBox.center();
     m_message = scriptedBossBattle
-        ? QStringLiteral("%1 blocks the road. Its attack rhythm is unlike the last guardian.").arg(m_enemy.name())
+        ? QStringLiteral("%1 [%2] blocks the road. Its attack rhythm is unlike the last guardian.")
+              .arg(m_enemy.name(), m_enemy.rankName())
         : (dungeonMinibossBattle
-               ? QStringLiteral("%1 guards the dungeon cache. Break its pattern or calm its spirit.").arg(m_enemy.name())
+               ? QStringLiteral("%1 [%2] guards the dungeon cache. Break its pattern or calm its spirit.")
+                     .arg(m_enemy.name(), m_enemy.rankName())
                : QStringLiteral("A Ban Jhankri leaps from the trees! Learn its rhythm and stay calm."));
     m_enemyFlashMs = 0;
     m_heartInvincibleMs = 0;
@@ -460,7 +463,7 @@ void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) con
         painter.drawLine(enemyRect.right() + 8, enemyRect.center().y(), enemyRect.right() + 24, enemyRect.center().y() - 8);
     }
 
-    const int hpWidth = 298;
+    const int hpWidth = 390;
     const QRect hpBack(viewportSize.width() / 2 - hpWidth / 2, 176, hpWidth, 16);
     const int fill = static_cast<int>(hpWidth * (static_cast<double>(qMax(0, m_enemy.hp())) / qMax(1, m_enemy.maxHp())));
     painter.fillRect(hpBack, QColor(60, 45, 55));
@@ -471,10 +474,12 @@ void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) con
     painter.setFont(QFont(QStringLiteral("Arial"), 9, QFont::Bold));
     painter.setPen(QColor(230, 235, 240));
     painter.drawText(QRect(hpBack.left(), hpBack.top() - 18, hpBack.width(), 16), Qt::AlignCenter,
-                     QStringLiteral("Enemy HP %1/%2  ATK %3  SPD %4")
+                     QStringLiteral("%1  HP %2/%3  ATK %4  DEF %5  SPD %6")
+                         .arg(m_enemy.rankName())
                          .arg(m_enemy.displayValue(m_enemy.hp()))
                          .arg(m_enemy.displayValue(m_enemy.maxHp()))
                          .arg(m_enemy.displayValue(m_enemy.damage()))
+                         .arg(m_enemy.defense())
                          .arg(m_enemy.projectileSpeed(), 0, 'f', 1));
 
     const QRect playerCard(viewportSize.width() - 230, 42, 190, 54);
@@ -947,10 +952,7 @@ void BattleSystem::updateEnemyTurn(int deltaMs)
 
 int BattleSystem::enemyPhase() const
 {
-    const double hpRatio = static_cast<double>(qMax(0, m_enemy.hp())) / qMax(1, m_enemy.maxHp());
-    if (hpRatio <= 0.25) return 2;
-    if (hpRatio <= 0.60) return 1;
-    return 0;
+    return m_enemy.phaseForCurrentHealth();
 }
 
 int BattleSystem::enemyTurnDurationMs() const
@@ -1471,18 +1473,22 @@ void BattleSystem::checkBulletHits()
                 continue;
             }
             m_bullets.removeAt(i);
-            double damageScale = 0.34 + enemyPhase() * 0.05;
-            if (m_state.currentAreaNumber() == 5
-                && m_state.spiritRealmModifier() == QStringLiteral("Fragile Ground")) damageScale += 0.12;
-            if (b.type == 4 || b.type == 6) damageScale += 0.16;
-            else if (b.type == 5) damageScale += 0.08;
-            const double reduction = 1.0 - m_state.damageReductionPercent() / 100.0;
-            const int damage = qMax(1, qRound(m_enemy.damage() * damageScale * reduction));
+            double hazardScale = 0.34;
+            if (b.type == 4 || b.type == 6) hazardScale += 0.16;
+            else if (b.type == 5) hazardScale += 0.08;
+            const double vulnerability = m_state.currentAreaNumber() == 5
+                    && m_state.spiritRealmModifier() == QStringLiteral("Fragile Ground") ? 0.12 : 0.0;
+            const DamageResult hit = DamageSystem::hazardHit(m_enemy.damage(), hazardScale, enemyPhase(),
+                                                              m_state.damageReductionPercent(), vulnerability);
+            const int damage = hit.finalDamage;
             m_state.damagePlayer(damage);
             m_heartInvincibleMs = 620;
             m_lastDamageTaken = damage;
             m_hitSoundRequested = true;
-            m_message = QStringLiteral("Hit! You lose %1 HP. Watch the pattern and use small movements.").arg(damage);
+            m_message = hit.absorbedDamage > 0
+                ? QStringLiteral("Hit! You lose %1 HP; your ward absorbs %2. Watch the pattern.")
+                      .arg(damage).arg(hit.absorbedDamage)
+                : QStringLiteral("Hit! You lose %1 HP. Watch the pattern and use small movements.").arg(damage);
             if (m_state.isPlayerDefeated()) {
                 finishDefeated();
                 return;

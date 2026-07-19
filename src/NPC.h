@@ -107,6 +107,7 @@ private:
     bool m_isMoving;
     bool m_isSpriteSheet;
     int m_directionRow;
+
 };
 
 #endif // NPC_H

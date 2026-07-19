@@ -38,6 +38,19 @@ ctest --test-dir build --output-on-failure
 
 CMake copies the complete `assets` directory beside the executable after each build.
 
+### Portable Windows package
+
+From PowerShell, create a release folder and ZIP containing the game, assets,
+Qt libraries, multimedia plugins, and MinGW runtime:
+
+```powershell
+.\tools\package_windows.ps1
+```
+
+The playable package is written to `dist/GauleyKoByatha-Windows-x64/` and
+`dist/GauleyKoByatha-Windows-x64.zip`. Run `GauleyKoByatha.exe` inside the
+extracted folder; Qt does not need to be installed on the player's computer.
+
 ## Controls
 
 | Action | Keys |

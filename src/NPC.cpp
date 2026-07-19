@@ -169,20 +169,18 @@ void NPC::setRoutine(const QVector<QPoint> &route, Activity activity, double spe
     if (!m_route.contains(m_tilePosition)) m_route.prepend(m_tilePosition);
     m_routeIndex = qMax(0, static_cast<int>(m_route.indexOf(m_tilePosition)));
     m_activity = activity;
-    if (m_heldProp == HeldProp::None) {
-        if (activity == Activity::Sweep) m_heldProp = HeldProp::Broom;
-        else if (activity == Activity::TendHerbs) m_heldProp = HeldProp::HerbBasket;
-        else if (activity == Activity::Hammer) m_heldProp = HeldProp::Hammer;
-        else if (activity == Activity::Pray) m_heldProp = HeldProp::PrayerMala;
-        else if (activity == Activity::Carry) m_heldProp = HeldProp::TravelPack;
-    }
+    // Work is conveyed by routes and pauses only. Procedural held objects are
+    // separate from sprite animation frames and visibly detach while any NPC
+    // walks, so the overlay layer is disabled game-wide.
+    m_heldProp = HeldProp::None;
     m_moveSpeed = qBound(10.0, speedPixelsPerSecond, 44.0);
     m_waitTimerMs = 800 + (m_tilePosition.x() * 97 + m_tilePosition.y() * 53) % 1200;
 }
 
 void NPC::setHeldProp(HeldProp prop)
 {
-    m_heldProp = prop;
+    Q_UNUSED(prop);
+    m_heldProp = HeldProp::None;
 }
 
 void NPC::update(int deltaMs, const TileMap &tileMap, const QPointF &playerCenter)

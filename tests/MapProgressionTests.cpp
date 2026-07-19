@@ -2,6 +2,9 @@
 #include "Enemy.h"
 #include "BattleSystem.h"
 #include "BossCatalog.h"
+#include "BossHierarchy.h"
+#include "CharacterAppearance.h"
+#include "DamageSystem.h"
 #include "DisasterSystem.h"
 #include "AmbientAnimal.h"
 #include "NPC.h"
@@ -21,6 +24,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <iostream>
 #include <limits>
 
@@ -332,6 +336,41 @@ int main(int argc, char **argv)
     ok &= require(bossMapSprites.size() == 8, "the first eight encounters must have unique map art");
     ok &= require(attackDecks.size() == 8, "every boss archetype must have a distinct attack deck");
 
+    const BossCombatStats guardianStats = scriptedBossStats(1, bossDefinitionForNumber(1));
+    const BossCombatStats mythicStats = scriptedBossStats(10, bossDefinitionForNumber(10));
+    const BossCombatStats echoStats = scriptedBossStats(21, bossDefinitionForNumber(21));
+    ok &= require(guardianStats.rank == BossRank::Guardian
+                      && mythicStats.rank == BossRank::MythicGuardian
+                      && echoStats.rank == BossRank::AscendantEcho,
+                  "boss numbers must advance through the authored hierarchy");
+    ok &= require(guardianStats.phaseCount == 2 && mythicStats.phaseCount == 3
+                      && mythicStats.defense > guardianStats.defense,
+                  "higher boss ranks must gain phases and defense through one combat profile");
+    GameState hierarchyState;
+    hierarchyState.setBossNumber(10);
+    Enemy hierarchyEnemy;
+    hierarchyEnemy.loadForBattle(QString::fromUtf8(TEST_ASSETS_ROOT), hierarchyState, true);
+    ok &= require(hierarchyEnemy.maxHp() == mythicStats.maxHp
+                      && hierarchyEnemy.damage() == mythicStats.attack
+                      && hierarchyEnemy.defense() == mythicStats.defense
+                      && hierarchyEnemy.rankName() == mythicStats.rankName,
+                  "battle enemies must use the same centralized hierarchy stats as progression");
+    ok &= require(bossPhaseForHealth(mythicStats, mythicStats.maxHp) == 0
+                      && bossPhaseForHealth(mythicStats, mythicStats.maxHp / 2) == 1
+                      && bossPhaseForHealth(mythicStats, mythicStats.maxHp / 5) == 2,
+                  "three-phase guardians must escalate at the hierarchy health thresholds");
+
+    const DamageResult unarmoredStrike = DamageSystem::playerStrike(0.5, 4, 500, 0);
+    const DamageResult armoredStrike = DamageSystem::playerStrike(0.5, 4, 500, 25);
+    const DamageResult reducedHazard = DamageSystem::hazardHit(80, 0.5, 2, 40);
+    ok &= require(unarmoredStrike.grade == StrikeGrade::Perfect
+                      && unarmoredStrike.finalDamage > armoredStrike.finalDamage
+                      && armoredStrike.absorbedDamage > 0,
+                  "boss DEF must mitigate successful strikes without turning them into misses");
+    ok &= require(reducedHazard.finalDamage > 0
+                      && reducedHazard.finalDamage < reducedHazard.rawDamage,
+                  "player damage reduction must mitigate incoming phase-scaled hazards");
+
     Enemy timingEnemy;
     const int hpBeforeMiss = timingEnemy.hp();
     QString timingMessage;
@@ -485,8 +524,8 @@ int main(int argc, char **argv)
     routineNpc.load(QString::fromUtf8(TEST_ASSETS_ROOT));
     routineNpc.setRoutine({QPoint(12, 12), QPoint(15, 12), QPoint(15, 14), QPoint(12, 14)},
                           NPC::Activity::Sweep, 24.0);
-    ok &= require(routineNpc.heldProp() == NPC::HeldProp::Broom,
-                  "a sweeping routine must use the fitted broom prop instead of a generic carried box");
+    ok &= require(routineNpc.heldProp() == NPC::HeldProp::None,
+                  "work routines must not add detached held-object overlays");
     const QPointF routineStart = routineNpc.center();
     bool routineStayedWalkable = true;
     for (int elapsed = 0; elapsed < 12000; elapsed += 50) {
@@ -499,11 +538,18 @@ int main(int argc, char **argv)
     NPC carrierNpc(QStringLiteral("Carrier Test"), QPoint(13, 13), QStringLiteral("player_male.png"),
                    QStringList{}, NPC::Role::Villager);
     carrierNpc.setRoutine({QPoint(13, 13), QPoint(14, 13)}, NPC::Activity::Carry);
-    ok &= require(carrierNpc.heldProp() == NPC::HeldProp::TravelPack,
-                  "carrier routines must default to a shaped travel pack");
+    ok &= require(carrierNpc.heldProp() == NPC::HeldProp::None,
+                  "carrier routines must keep the procedural prop layer disabled");
     carrierNpc.setHeldProp(NPC::HeldProp::Firewood);
-    ok &= require(carrierNpc.heldProp() == NPC::HeldProp::Firewood,
-                  "named villagers must be able to carry a personality-specific work prop");
+    ok &= require(carrierNpc.heldProp() == NPC::HeldProp::None,
+                  "explicit prop requests must not bypass the global overlay fix");
+
+    NPC kajiPropNpc(QStringLiteral("Kaji"), QPoint(13, 13), QStringLiteral("player_male.png"),
+                    QStringList{}, NPC::Role::Villager);
+    kajiPropNpc.setRoutine({QPoint(13, 13), QPoint(14, 13)}, NPC::Activity::Carry);
+    kajiPropNpc.setHeldProp(NPC::HeldProp::Firewood);
+    ok &= require(kajiPropNpc.heldProp() == NPC::HeldProp::None,
+                  "Kaji and every other NPC must reject detached held-object overlays");
 
     GameState personalityState;
     personalityState.completeSideQuest(QStringLiteral("area1_temple_offering"));
@@ -745,6 +791,92 @@ int main(int argc, char **argv)
         ok &= require(everyFrameVisible,
                       "every direction and movement cell in an animal sheet must contain artwork");
     }
+
+    QSet<quint64> outfitFingerprints;
+    for (int avatar = 0; avatar < 2; ++avatar) {
+        for (int outfit = 0; outfit < 4; ++outfit) {
+            const QString relativePath = characterOutfitSpriteFile(avatar, outfit);
+            const QImage sheet(QString::fromUtf8(TEST_ASSETS_ROOT) + QLatin1Char('/') + relativePath);
+            const QPixmap customized = loadCharacterAppearance(QString::fromUtf8(TEST_ASSETS_ROOT),
+                                                                avatar, 2, outfit, 3);
+            ok &= require(!sheet.isNull() && sheet.hasAlphaChannel()
+                              && sheet.size() == QSize(1024, 1024),
+                          "every avatar/outfit choice must have its own readable 1024px transparent PNG");
+            ok &= require(!customized.isNull() && customized.size() == QSize(1024, 1024),
+                          "the runtime appearance loader must resolve every outfit PNG");
+            if (sheet.isNull()) continue;
+            ok &= require(sheet.width() % 4 == 0 && sheet.height() % 4 == 0,
+                          "every outfit PNG must preserve the four-by-four movement grid");
+
+            quint64 fingerprint = 1469598103934665603ULL;
+            for (int y = 0; y < sheet.height(); y += 17) {
+                for (int x = 0; x < sheet.width(); x += 17) {
+                    fingerprint ^= static_cast<quint64>(sheet.pixel(x, y));
+                    fingerprint *= 1099511628211ULL;
+                }
+            }
+            outfitFingerprints.insert(fingerprint);
+
+            const int frameWidth = sheet.width() / 4;
+            const int frameHeight = sheet.height() / 4;
+            for (int row = 0; row < 4; ++row) {
+                QVector<int> headCenters;
+                QVector<int> baselines;
+                for (int column = 0; column < 4; ++column) {
+                    bool visible = false;
+                    int left = frameWidth;
+                    int right = -1;
+                    int top = frameHeight;
+                    int bottom = -1;
+                    for (int y = row * frameHeight; y < (row + 1) * frameHeight; ++y) {
+                        for (int x = column * frameWidth; x < (column + 1) * frameWidth; ++x) {
+                            if (sheet.pixelColor(x, y).alpha() <= 32) continue;
+                            visible = true;
+                            const int localX = x - column * frameWidth;
+                            const int localY = y - row * frameHeight;
+                            left = qMin(left, localX);
+                            right = qMax(right, localX);
+                            top = qMin(top, localY);
+                            bottom = qMax(bottom, localY);
+                        }
+                    }
+                    ok &= require(visible, "every outfit sheet cell must contain its movement frame");
+                    if (!visible) continue;
+
+                    ok &= require(left >= 4 && right < frameWidth - 4
+                                      && top >= 4 && bottom < frameHeight - 4,
+                                  "outfit movement frames must not clip against cell boundaries");
+                    baselines.append(bottom);
+
+                    const int headBottom = top + qMax(1, qRound((bottom - top + 1) * 0.34));
+                    int headLeft = frameWidth;
+                    int headRight = -1;
+                    for (int localY = top; localY < headBottom; ++localY) {
+                        for (int localX = left; localX <= right; ++localX) {
+                            const int x = column * frameWidth + localX;
+                            const int y = row * frameHeight + localY;
+                            if (sheet.pixelColor(x, y).alpha() <= 32) continue;
+                            headLeft = qMin(headLeft, localX);
+                            headRight = qMax(headRight, localX);
+                        }
+                    }
+                    if (headRight >= headLeft) headCenters.append((headLeft + headRight) / 2);
+                }
+                if (headCenters.size() == 4) {
+                    const auto range = std::minmax_element(headCenters.cbegin(), headCenters.cend());
+                    ok &= require(*range.second - *range.first <= 8,
+                                  "outfit animation frames must keep a stable upper-body anchor");
+                }
+                if (baselines.size() == 4) {
+                    const auto range = std::minmax_element(baselines.cbegin(), baselines.cend());
+                    ok &= require(*range.second - *range.first <= 2,
+                                  "outfit animation frames must keep a stable foot baseline");
+                }
+            }
+        }
+    }
+    ok &= require(outfitFingerprints.size() == 8,
+                  "outfit choices must be distinct PNG artwork rather than runtime hue variants");
 
     int pngCount = 0;
     QDirIterator assets(QString::fromUtf8(TEST_ASSETS_ROOT),

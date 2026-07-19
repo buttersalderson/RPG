@@ -27,6 +27,8 @@ public:
     int hp() const;
     int maxHp() const;
     int damage() const;
+    int defense() const;
+    QString rankName() const;
     double projectileSpeed() const;
     int tired() const;
     int tiredMax() const;
@@ -43,6 +45,7 @@ public:
 
     bool isDefeated() const;
     bool canSpare() const;
+    int phaseForCurrentHealth() const;
     QString killDialog() const;
     QString spareDialog() const;
     QString displayValue(int value) const;
@@ -58,6 +61,8 @@ private:
     int m_hp;
     int m_maxHp;
     int m_damage;
+    int m_defense;
+    int m_phaseCount;
     double m_projectileSpeed;
     int m_tired;
     int m_tiredMax;
@@ -70,6 +75,7 @@ private:
     QString m_spareDialog;
     QColor m_accentColor;
     QString m_portraitFile;
+    QString m_rankName;
     int m_visualVariant;
     QPixmap m_sprite;
     QPixmap m_hitSprite;
