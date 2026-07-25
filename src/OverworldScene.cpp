@@ -1328,41 +1328,201 @@ bool OverworldScene::requiredInteractionApproachesReachable() const
 void OverworldScene::drawHud(QPainter &painter, const QSize &viewportSize) const
 {
     painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QColor antiqueGold(185, 151, 88);
+    const QColor paleGold(238, 216, 157);
+    painter.save();
+    painter.scale(0.72, 0.72);
+    const QRect hudPanel(14, 14, 430, 142);
+
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, 138));
-    painter.drawRoundedRect(QRect(12, 12, 284, m_loadedAreaNumber == 5 ? 108 : 88), 12, 12);
+    painter.setBrush(QColor(0, 0, 0, 125));
+    painter.drawRoundedRect(hudPanel.translated(3, 5), 9, 9);
+    QLinearGradient panelFill(hudPanel.topLeft(), hudPanel.bottomLeft());
+    panelFill.setColorAt(0.0, QColor(23, 25, 34, 232));
+    panelFill.setColorAt(0.55, QColor(12, 15, 22, 218));
+    panelFill.setColorAt(1.0, QColor(7, 9, 14, 226));
+    painter.setBrush(panelFill);
+    painter.setPen(QPen(antiqueGold, 2));
+    painter.drawRoundedRect(hudPanel, 9, 9);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(246, 222, 164, 75), 1));
+    painter.drawRoundedRect(hudPanel.adjusted(5, 5, -5, -5), 6, 6);
 
-    painter.setPen(QColor(255, 230, 170));
-    painter.setFont(QFont(QStringLiteral("Cinzel"), 12, QFont::DemiBold));
-    painter.drawText(QRect(22, 18, 250, 22), Qt::AlignLeft | Qt::AlignVCenter, areaName());
+    // Karmic spirit emblem: an octagonal frame and three linked rings echo
+    // the reference HUD without importing another game's artwork.
+    const QRect emblemRect(27, 37, 84, 84);
+    QPolygon emblemFrame;
+    emblemFrame << QPoint(emblemRect.left() + 14, emblemRect.top())
+                << QPoint(emblemRect.right() - 14, emblemRect.top())
+                << QPoint(emblemRect.right(), emblemRect.top() + 14)
+                << QPoint(emblemRect.right(), emblemRect.bottom() - 14)
+                << QPoint(emblemRect.right() - 14, emblemRect.bottom())
+                << QPoint(emblemRect.left() + 14, emblemRect.bottom())
+                << QPoint(emblemRect.left(), emblemRect.bottom() - 14)
+                << QPoint(emblemRect.left(), emblemRect.top() + 14);
+    QRadialGradient emblemGlow(emblemRect.center(), emblemRect.width() * 0.58);
+    const QColor karmaGlow = m_state.karma() < 0 ? QColor(135, 78, 168) : QColor(201, 185, 92);
+    emblemGlow.setColorAt(0.0, QColor(karmaGlow.red(), karmaGlow.green(), karmaGlow.blue(), 90));
+    emblemGlow.setColorAt(1.0, QColor(5, 8, 12, 245));
+    painter.setBrush(emblemGlow);
+    painter.setPen(QPen(antiqueGold, 2));
+    painter.drawPolygon(emblemFrame);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(233, 213, 139, 185), 2));
+    painter.drawEllipse(QRect(emblemRect.center().x() - 24, emblemRect.center().y() - 17, 33, 33));
+    painter.drawEllipse(QRect(emblemRect.center().x() - 9, emblemRect.center().y() - 17, 33, 33));
+    painter.drawEllipse(QRect(emblemRect.center().x() - 17, emblemRect.center().y() - 3, 33, 33));
+    painter.setBrush(karmaGlow);
+    painter.setPen(Qt::NoPen);
+    painter.drawEllipse(emblemRect.center(), 4, 4);
 
-    painter.setFont(QFont(QStringLiteral("Arial"), 10, QFont::Bold));
-    painter.setPen(Qt::white);
-    painter.drawText(QRect(22, 44, 250, 18), Qt::AlignLeft,
-                     QStringLiteral("HP %1/%2   STR %3").arg(m_state.playerHp()).arg(m_state.playerMaxHp()).arg(m_state.playerStrength()));
-    painter.drawText(QRect(22, 62, 250, 18), Qt::AlignLeft,
-                     QStringLiteral("Karma %1   Darkness %2").arg(m_state.karma()).arg(m_state.worldDarkness()));
-    painter.drawText(QRect(22, 80, 250, 18), Qt::AlignLeft,
+    painter.setFont(QFont(QStringLiteral("Cinzel"), 11, QFont::DemiBold));
+    painter.setPen(QColor(5, 4, 3, 210));
+    painter.drawText(QRect(126, 20, 294, 20).translated(1, 2),
+                     Qt::AlignLeft | Qt::AlignVCenter, areaName().toUpper());
+    painter.setPen(paleGold);
+    painter.drawText(QRect(126, 20, 294, 20),
+                     Qt::AlignLeft | Qt::AlignVCenter, areaName().toUpper());
+
+    const auto drawStatusBar = [&](const QRect &bar, double ratio, const QColor &fillColor,
+                                   const QString &label) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0, 0, 0, 155));
+        painter.drawRect(bar.translated(2, 3));
+        QLinearGradient rim(bar.topLeft(), bar.bottomRight());
+        rim.setColorAt(0.0, QColor(231, 210, 157));
+        rim.setColorAt(0.32, QColor(103, 84, 55));
+        rim.setColorAt(0.72, QColor(203, 175, 112));
+        rim.setColorAt(1.0, QColor(69, 57, 43));
+        painter.setBrush(rim);
+        painter.setPen(Qt::NoPen);
+        painter.drawRect(bar);
+        const QRect channel = bar.adjusted(3, 3, -3, -3);
+        painter.fillRect(channel, QColor(20, 22, 27, 235));
+        const int fillWidth = qBound(0, qRound(channel.width() * qBound(0.0, ratio, 1.0)),
+                                     channel.width());
+        if (fillWidth > 0) {
+            QLinearGradient liquid(channel.topLeft(), channel.bottomLeft());
+            liquid.setColorAt(0.0, fillColor.lighter(132));
+            liquid.setColorAt(0.42, fillColor);
+            liquid.setColorAt(1.0, fillColor.darker(150));
+            painter.fillRect(QRect(channel.left(), channel.top(), fillWidth, channel.height()), liquid);
+            painter.fillRect(QRect(channel.left(), channel.top(), fillWidth, 2),
+                             QColor(255, 255, 255, 55));
+        }
+        painter.setFont(QFont(QStringLiteral("Arial"), 8, QFont::Bold));
+        painter.setPen(QColor(0, 0, 0, 210));
+        painter.drawText(bar.translated(1, 1), Qt::AlignCenter, label);
+        painter.setPen(QColor(248, 246, 235));
+        painter.drawText(bar, Qt::AlignCenter, label);
+    };
+
+    const double hpRatio = static_cast<double>(qMax(0, m_state.playerHp()))
+                           / qMax(1, m_state.playerMaxHp());
+    const double karmaRatio = qBound(0.0, 0.5 + m_state.karma() / 100.0, 1.0);
+    const double darknessRatio = qBound(0.0, m_state.worldDarkness() / 100.0, 1.0);
+    drawStatusBar(QRect(126, 43, 294, 17), hpRatio, QColor(153, 43, 39),
+                  QStringLiteral("HP  %1 / %2").arg(m_state.playerHp()).arg(m_state.playerMaxHp()));
+    drawStatusBar(QRect(126, 64, 294, 17), karmaRatio,
+                  m_state.karma() < 0 ? QColor(102, 72, 155) : QColor(50, 112, 145),
+                  QStringLiteral("KARMA  %1").arg(m_state.karma()));
+    drawStatusBar(QRect(126, 85, 294, 17), darknessRatio, QColor(72, 116, 73),
+                  QStringLiteral("DARKNESS  %1").arg(m_state.worldDarkness()));
+
+    const bool utilityUnlocked[] = {
+        m_state.upgradeRank(QStringLiteral("Warrior")) > 0 || m_state.hasUtility(QStringLiteral("wind_step")),
+        m_state.upgradeRank(QStringLiteral("Guardian")) > 0 || m_state.hasUtility(QStringLiteral("thread_ward")),
+        m_state.upgradeRank(QStringLiteral("Shaman")) > 0 || m_state.hasUtility(QStringLiteral("hearth_prayer")),
+        m_state.upgradeRank(QStringLiteral("Shaman")) >= 3 || m_state.hasUtility(QStringLiteral("spirit_sight"))
+    };
+    for (int i = 0; i < 4; ++i) {
+        const QRect slot(126 + i * 34, 108, 28, 28);
+        painter.setBrush(utilityUnlocked[i] ? QColor(38, 43, 44, 242) : QColor(14, 16, 20, 218));
+        painter.setPen(QPen(utilityUnlocked[i] ? antiqueGold : QColor(80, 82, 84), 2));
+        painter.drawRect(slot);
+        const QColor iconColor = utilityUnlocked[i] ? QColor(226, 216, 170) : QColor(96, 99, 103);
+        painter.setPen(QPen(iconColor, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(QColor(iconColor.red(), iconColor.green(), iconColor.blue(),
+                                utilityUnlocked[i] ? 105 : 35));
+        if (i == 0) {
+            painter.drawLine(slot.left() + 6, slot.bottom() - 7,
+                             slot.right() - 7, slot.top() + 7);
+            QPolygon arrow;
+            arrow << QPoint(slot.right() - 13, slot.top() + 6)
+                  << QPoint(slot.right() - 5, slot.top() + 5)
+                  << QPoint(slot.right() - 6, slot.top() + 13);
+            painter.drawPolygon(arrow);
+        } else if (i == 1) {
+            QPolygon shield;
+            shield << QPoint(slot.center().x(), slot.top() + 5)
+                   << QPoint(slot.right() - 6, slot.top() + 9)
+                   << QPoint(slot.right() - 8, slot.bottom() - 8)
+                   << QPoint(slot.center().x(), slot.bottom() - 4)
+                   << QPoint(slot.left() + 7, slot.bottom() - 8)
+                   << QPoint(slot.left() + 5, slot.top() + 9);
+            painter.drawPolygon(shield);
+        } else if (i == 2) {
+            QPolygon flame;
+            flame << QPoint(slot.center().x(), slot.top() + 4)
+                  << QPoint(slot.right() - 6, slot.center().y())
+                  << QPoint(slot.center().x() + 4, slot.bottom() - 5)
+                  << QPoint(slot.center().x(), slot.bottom() - 3)
+                  << QPoint(slot.left() + 6, slot.center().y() + 3)
+                  << QPoint(slot.center().x() - 2, slot.top() + 11);
+            painter.drawPolygon(flame);
+        } else {
+            painter.drawEllipse(slot.adjusted(5, 8, -5, -8));
+            painter.setBrush(iconColor);
+            painter.drawEllipse(slot.center(), 3, 3);
+        }
+        painter.setBrush(QColor(8, 9, 12, 230));
+        painter.setPen(QPen(utilityUnlocked[i] ? paleGold : QColor(105, 105, 108), 1));
+        painter.drawEllipse(QPoint(slot.right() - 2, slot.bottom() - 2), 7, 7);
+        painter.setFont(QFont(QStringLiteral("Arial"), 7, QFont::Bold));
+        painter.drawText(QRect(slot.right() - 9, slot.bottom() - 9, 14, 14),
+                         Qt::AlignCenter, QString::number(i + 1));
+    }
+    painter.setFont(QFont(QStringLiteral("Arial"), 8, QFont::Bold));
+    painter.setPen(QColor(214, 218, 220));
+    painter.drawText(QRect(271, 108, 146, 14), Qt::AlignRight,
+                     QStringLiteral("STR %1   FRAG %2")
+                         .arg(m_state.playerStrength()).arg(m_state.spiritFragments()));
+    painter.setFont(QFont(QStringLiteral("Arial"), 7));
+    painter.setPen(QColor(154, 158, 164));
+    painter.drawText(QRect(271, 123, 146, 13), Qt::AlignRight,
+                     QStringLiteral("BATTLE UTILITIES"));
+    painter.restore();
+
+    const QRect infoPanel(viewportSize.width() - 172, 10, 162, m_loadedAreaNumber == 5 ? 72 : 56);
+    painter.setBrush(QColor(8, 11, 17, 210));
+    painter.setPen(QPen(antiqueGold, 1));
+    painter.drawRoundedRect(infoPanel, 8, 8);
+    painter.setFont(QFont(QStringLiteral("Arial"), 7, QFont::Bold));
+    painter.setPen(m_disasterSystem.isActive() ? QColor(255, 122, 92) : QColor(142, 211, 164));
+    painter.drawText(infoPanel.adjusted(9, 6, -7, -35), Qt::AlignLeft | Qt::AlignTop,
                      m_disasterSystem.isActive()
-                         ? QStringLiteral("Disaster: %1").arg(m_disasterSystem.activeName())
-                          : QStringLiteral("Safe weather. Explore carefully."));
+                         ? QStringLiteral("◆  DISASTER: %1").arg(m_disasterSystem.activeName().toUpper())
+                         : QStringLiteral("◆  WEATHER: SAFE"));
+    painter.setFont(QFont(QStringLiteral("Arial"), 7));
+    painter.setPen(QColor(210, 215, 222));
+    painter.drawText(QRect(infoPanel.left() + 9, infoPanel.top() + 23, infoPanel.width() - 18, 12),
+                     Qt::AlignLeft, QStringLiteral("Q  Journal     Z  Interact"));
+    painter.setPen(QColor(142, 147, 155));
+    painter.drawText(QRect(infoPanel.left() + 9, infoPanel.top() + 37, infoPanel.width() - 18, 12),
+                     Qt::AlignLeft, QStringLiteral("WASD  Move     F11  Screen"));
     if (m_loadedAreaNumber == 5) {
         painter.setPen(QColor(150, 220, 255));
-        painter.drawText(QRect(22, 98, 260, 18), Qt::AlignLeft,
-                         QStringLiteral("Run %1: %2").arg(m_state.spiritRunsCompleted() + 1)
-                             .arg(m_state.spiritRealmModifier()));
+        painter.drawText(QRect(infoPanel.left() + 9, infoPanel.top() + 52,
+                               infoPanel.width() - 18, 12), Qt::AlignLeft,
+                         QStringLiteral("RUN %1  •  %2").arg(m_state.spiritRunsCompleted() + 1)
+                             .arg(m_state.spiritRealmModifier().toUpper()));
     }
 
-    painter.setBrush(QColor(0, 0, 0, 120));
-    painter.drawRoundedRect(QRect(viewportSize.width() - 238, 12, 226, 70), 12, 12);
-    painter.setPen(QColor(220, 230, 240));
-    painter.setFont(QFont(QStringLiteral("Arial"), 10));
-    painter.drawText(QRect(viewportSize.width() - 226, 22, 200, 16), Qt::AlignLeft, QStringLiteral("WASD / Arrows: move"));
-    painter.drawText(QRect(viewportSize.width() - 226, 40, 200, 16), Qt::AlignLeft, QStringLiteral("Z / Enter: interact"));
-    painter.drawText(QRect(viewportSize.width() - 226, 58, 200, 16), Qt::AlignLeft, QStringLiteral("Q: quest journal   F11: fullscreen"));
     if (m_townBannerMs > 0 && !m_currentTownName.isEmpty()) {
         const int alpha = qBound(0, m_townBannerMs, 700) * 210 / 700;
-        const QRect banner(viewportSize.width() / 2 - 175, 102, 350, 48);
+        const QRect banner(viewportSize.width() / 2 - 140, 130, 280, 40);
         painter.setPen(QPen(QColor(236, 214, 166, alpha), 1));
         painter.setBrush(QColor(20, 17, 14, qMin(185, alpha)));
         painter.drawRoundedRect(banner, 8, 8);

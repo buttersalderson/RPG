@@ -45,5 +45,9 @@ BossCombatStats scriptedBossStats(int bossNumber,
                                   const QString &spiritRealmModifier = QString());
 int bossPhaseForHealth(const BossCombatStats &stats, int hp);
 int bossPhaseForHealth(int phaseCount, int hp, int maxHp);
+double bossStrikeTolerance(int bossNumber);
+int bossObstacleRandomChancePercent(int bossNumber);
+int bossUnlockedObstaclePatternCount(int bossNumber);
+double bossLowHealthDamageMultiplier(int bossNumber, int hp, int maxHp);
 
 #endif // BOSSHIERARCHY_H

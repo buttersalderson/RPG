@@ -143,6 +143,7 @@ private:
     int m_stillnessMs;
     int m_traceSpawnCursor;
     int m_lastAdaptiveSegment;
+    bool m_lowHealthEnrageAnnounced;
 
     void drawTopArea(QPainter &painter, const QSize &viewportSize) const;
     void drawBattleBackdrop(QPainter &painter, const QSize &viewportSize) const;
@@ -162,6 +163,8 @@ private:
     void startEnemyTurn(const QString &message);
     void updateEnemyTurn(int deltaMs);
     int enemyPhase() const;
+    int effectiveEnemyDamage() const;
+    int randomizedBossPattern(int basePattern) const;
     int enemyTurnDurationMs() const;
     QString patternTelegraph(int pattern) const;
     int adaptivePatternForPlayer(int basePattern, int segment) const;

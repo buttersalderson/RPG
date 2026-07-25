@@ -359,6 +359,19 @@ int main(int argc, char **argv)
                       && bossPhaseForHealth(mythicStats, mythicStats.maxHp / 2) == 1
                       && bossPhaseForHealth(mythicStats, mythicStats.maxHp / 5) == 2,
                   "three-phase guardians must escalate at the hierarchy health thresholds");
+    ok &= require(bossStrikeTolerance(12) < bossStrikeTolerance(1)
+                      && bossStrikeTolerance(100000) >= 0.045,
+                  "higher-level boss sliders must narrow without becoming impossible");
+    ok &= require(bossObstacleRandomChancePercent(12) > bossObstacleRandomChancePercent(1)
+                      && bossUnlockedObstaclePatternCount(12) > bossUnlockedObstaclePatternCount(1)
+                      && bossUnlockedObstaclePatternCount(100000) <= 12,
+                  "boss level must increase obstacle unpredictability within the authored pattern set");
+    ok &= require(bossLowHealthDamageMultiplier(12, 41, 100) == 1.0
+                      && bossLowHealthDamageMultiplier(12, 40, 100) > 1.0
+                      && bossLowHealthDamageMultiplier(12, 20, 100)
+                             > bossLowHealthDamageMultiplier(12, 40, 100)
+                      && bossLowHealthDamageMultiplier(100000, 1, 100) <= 1.65,
+                  "boss damage must enrage below forty percent HP with a safe multiplier cap");
 
     const DamageResult unarmoredStrike = DamageSystem::playerStrike(0.5, 4, 500, 0);
     const DamageResult armoredStrike = DamageSystem::playerStrike(0.5, 4, 500, 25);

@@ -190,13 +190,6 @@ GameWidget::GameWidget(QWidget *parent)
     connect(&m_timer, &QTimer::timeout, this, &GameWidget::tick);
     m_elapsedTimer.start();
     m_timer.start(16);
-
-    // Start in fullscreen after the top-level window has finished opening.
-    QTimer::singleShot(0, this, [this]() {
-        if (QWidget *top = window()) {
-            top->showFullScreen();
-        }
-    });
 }
 
 void GameWidget::paintEvent(QPaintEvent *event)

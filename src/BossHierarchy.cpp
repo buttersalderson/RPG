@@ -150,3 +150,34 @@ int bossPhaseForHealth(int phases, int hp, int maxHp)
     if (ratio <= 0.60) return 1;
     return 0;
 }
+
+double bossStrikeTolerance(int bossNumber)
+{
+    // The original timing window was 0.08 on either side of center. Preserve
+    // that onboarding window, then progressively narrow it to a fair floor.
+    const int level = qMax(1, bossNumber);
+    return qMax(0.045, 0.08 - qMin(0.035, (level - 1) * 0.0025));
+}
+
+int bossObstacleRandomChancePercent(int bossNumber)
+{
+    const int level = qMax(1, bossNumber);
+    return qBound(10, 10 + (level - 1) * 4, 74);
+}
+
+int bossUnlockedObstaclePatternCount(int bossNumber)
+{
+    const int level = qMax(1, bossNumber);
+    return qBound(4, 4 + (level - 1) / 2, 12);
+}
+
+double bossLowHealthDamageMultiplier(int bossNumber, int hp, int maxHp)
+{
+    const double healthRatio = static_cast<double>(qMax(0, hp)) / qMax(1, maxHp);
+    if (healthRatio > 0.40) return 1.0;
+
+    const int level = qMax(1, bossNumber);
+    double multiplier = 1.20 + qMin(0.30, (level - 1) * 0.015);
+    if (healthRatio <= 0.20) multiplier += 0.15;
+    return qMin(1.65, multiplier);
+}

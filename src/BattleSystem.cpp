@@ -4,6 +4,7 @@
 */
 
 #include "BattleSystem.h"
+#include "BossHierarchy.h"
 #include "DamageSystem.h"
 #include "GameState.h"
 
@@ -60,7 +61,8 @@ BattleSystem::BattleSystem(GameState &state)
       m_trailSampleTimerMs(0),
       m_stillnessMs(0),
       m_traceSpawnCursor(0),
-      m_lastAdaptiveSegment(-1)
+      m_lastAdaptiveSegment(-1),
+      m_lowHealthEnrageAnnounced(false)
 {
 }
 
@@ -87,7 +89,8 @@ void BattleSystem::startBattle(bool scriptedBossBattle, bool dungeonMinibossBatt
     m_patternIndex = 0;
     m_enemyTurnNumber = 0;
     m_attackMarker = 0.0;
-    m_attackMarkerVelocity = 1.18 + qMin(0.62, m_state.bossNumber() * 0.04);
+    const int bossLevel = qMax(1, m_state.bossNumber());
+    m_attackMarkerVelocity = 1.20 + qMin(1.20, (bossLevel - 1) * 0.07);
     m_heartPosition = m_dodgeBox.center();
     m_message = scriptedBossBattle
         ? QStringLiteral("%1 [%2] blocks the road. Its attack rhythm is unlike the last guardian.")
@@ -115,6 +118,7 @@ void BattleSystem::startBattle(bool scriptedBossBattle, bool dungeonMinibossBatt
     m_stillnessMs = 0;
     m_traceSpawnCursor = 0;
     m_lastAdaptiveSegment = -1;
+    m_lowHealthEnrageAnnounced = false;
     if (m_utilityGuardCharges > 0) {
         m_message += QStringLiteral(" Ganesh's thread will absorb the first unblocked hit; [2] raises a short ward.");
     }
@@ -478,7 +482,7 @@ void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) con
                          .arg(m_enemy.rankName())
                          .arg(m_enemy.displayValue(m_enemy.hp()))
                          .arg(m_enemy.displayValue(m_enemy.maxHp()))
-                         .arg(m_enemy.displayValue(m_enemy.damage()))
+                         .arg(m_enemy.displayValue(effectiveEnemyDamage()))
                          .arg(m_enemy.defense())
                          .arg(m_enemy.projectileSpeed(), 0, 'f', 1));
 
@@ -679,8 +683,14 @@ void BattleSystem::drawFightBar(QPainter &painter, const QSize &viewportSize) co
     painter.setPen(QPen(Qt::white, 2));
     painter.setBrush(QColor(45, 45, 55));
     painter.drawRect(bar);
-    painter.fillRect(QRect(bar.center().x() - 31, bar.top() + 4, 62, bar.height() - 8), QColor(215, 175, 65, 120));
-    painter.fillRect(QRect(bar.center().x() - 10, bar.top() + 2, 20, bar.height() - 4), QColor(95, 210, 115));
+    const double tolerance = m_scriptedBossBattle
+        ? bossStrikeTolerance(m_state.bossNumber()) : 0.08;
+    const int goodHalfWidth = qMax(1, qRound(bar.width() * tolerance));
+    const int perfectHalfWidth = qMax(1, qRound(bar.width() * tolerance * (0.025 / 0.08)));
+    painter.fillRect(QRect(bar.center().x() - goodHalfWidth, bar.top() + 4,
+                           goodHalfWidth * 2, bar.height() - 8), QColor(215, 175, 65, 120));
+    painter.fillRect(QRect(bar.center().x() - perfectHalfWidth, bar.top() + 2,
+                           perfectHalfWidth * 2, bar.height() - 4), QColor(95, 210, 115));
     const int markerX = bar.left() + static_cast<int>(m_attackMarker * bar.width());
     painter.fillRect(QRect(markerX - 3, bar.top() - 8, 6, bar.height() + 16), QColor(255, 245, 90));
     painter.setFont(QFont(QStringLiteral("Arial"), 10, QFont::Bold));
@@ -785,7 +795,10 @@ void BattleSystem::confirm()
             message = QStringLiteral("The Vow Guard turns the strike aside. During the dodge turn, use [%1] %2 to make the guardian vulnerable.")
                           .arg(requiredUtilityKey()).arg(requiredUtilityName());
         } else {
+            const double bossTimingScale = m_scriptedBossBattle
+                ? 0.08 / bossStrikeTolerance(m_state.bossNumber()) : 1.0;
             const double widenedMarker = 0.5 + (m_attackMarker - 0.5)
+                                         * bossTimingScale
                                          * qMax(0.62, 1.0 - m_state.upgradeRank(QStringLiteral("Warrior")) * 0.07);
             damage = m_enemy.receiveFightDamage(widenedMarker,
                                                 m_state.playerStrength() + m_state.fightPowerBonus(), &message);
@@ -899,13 +912,18 @@ void BattleSystem::startEnemyTurn(const QString &message)
     m_lastAdaptiveSegment = 0;
     ++m_enemyTurnNumber;
     const int phase = enemyPhase();
-    m_patternIndex = m_enemy.patternForTurn(m_enemyTurnNumber, phase);
+    m_patternIndex = randomizedBossPattern(m_enemy.patternForTurn(m_enemyTurnNumber, phase));
     QString phaseMessage;
     if (phase > m_lastAnnouncedEnemyPhase) {
         m_lastAnnouncedEnemyPhase = phase;
         phaseMessage = phase == 1
             ? QStringLiteral(" PHASE 2: anger accelerates every pattern.")
             : QStringLiteral(" PHASE 3: sorrow changes the boss and unlocks a mercy ACT.");
+    }
+    if (m_scriptedBossBattle && !m_lowHealthEnrageAnnounced
+        && bossLowHealthDamageMultiplier(m_state.bossNumber(), m_enemy.hp(), m_enemy.maxHp()) > 1.0) {
+        m_lowHealthEnrageAnnounced = true;
+        phaseMessage += QStringLiteral(" DESPERATION: low health empowers the guardian's attacks.");
     }
     m_message = QStringLiteral("%1%2  %3 The guardian is watching your route.")
                     .arg(message, phaseMessage, patternTelegraph(m_patternIndex));
@@ -920,7 +938,8 @@ void BattleSystem::updateEnemyTurn(int deltaMs)
     const int segment = m_phaseTimerMs / segmentLength;
     const int basePattern = m_enemy.patternForTurn(m_enemyTurnNumber, phase, segment);
     if (segment != m_lastAdaptiveSegment) {
-        const int chainedPattern = adaptivePatternForPlayer(basePattern, segment);
+        const int randomizedPattern = randomizedBossPattern(basePattern);
+        const int chainedPattern = adaptivePatternForPlayer(randomizedPattern, segment);
         if (chainedPattern != m_patternIndex) {
             m_patternIndex = chainedPattern;
             m_spawnTimerMs = 0;
@@ -953,6 +972,31 @@ void BattleSystem::updateEnemyTurn(int deltaMs)
 int BattleSystem::enemyPhase() const
 {
     return m_enemy.phaseForCurrentHealth();
+}
+
+int BattleSystem::effectiveEnemyDamage() const
+{
+    if (!m_scriptedBossBattle) return m_enemy.damage();
+    return qMax(1, qRound(m_enemy.damage()
+                         * bossLowHealthDamageMultiplier(m_state.bossNumber(),
+                                                         m_enemy.hp(), m_enemy.maxHp())));
+}
+
+int BattleSystem::randomizedBossPattern(int basePattern) const
+{
+    if (!m_scriptedBossBattle
+        || QRandomGenerator::global()->bounded(100)
+               >= bossObstacleRandomChancePercent(m_state.bossNumber())) {
+        return basePattern;
+    }
+
+    const int patternCount = bossUnlockedObstaclePatternCount(m_state.bossNumber());
+    int randomPattern = QRandomGenerator::global()->bounded(patternCount);
+    if (patternCount > 1 && randomPattern == basePattern) {
+        randomPattern = (randomPattern + 1 + QRandomGenerator::global()->bounded(patternCount - 1))
+                        % patternCount;
+    }
+    return randomPattern;
 }
 
 int BattleSystem::enemyTurnDurationMs() const
@@ -1478,7 +1522,7 @@ void BattleSystem::checkBulletHits()
             else if (b.type == 5) hazardScale += 0.08;
             const double vulnerability = m_state.currentAreaNumber() == 5
                     && m_state.spiritRealmModifier() == QStringLiteral("Fragile Ground") ? 0.12 : 0.0;
-            const DamageResult hit = DamageSystem::hazardHit(m_enemy.damage(), hazardScale, enemyPhase(),
+            const DamageResult hit = DamageSystem::hazardHit(effectiveEnemyDamage(), hazardScale, enemyPhase(),
                                                               m_state.damageReductionPercent(), vulnerability);
             const int damage = hit.finalDamage;
             m_state.damagePlayer(damage);
