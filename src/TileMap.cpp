@@ -13,6 +13,7 @@
 #include <QPen>
 #include <QImage>
 #include <QPainter>
+#include <QTransform>
 #include <QtMath>
 #include <QtGlobal>
 
@@ -175,20 +176,28 @@ void TileMap::setMustangFoothillsMap()
         setTileAt(mapWidth() - 1, y, CliffTile);
     }
 
-    // Lower foothill hamlet and upper snow shelf are distinct terrain zones.
-    for (int y = 10; y < mapHeight() - 1; ++y) {
-        for (int x = 1; x <= 20; ++x) {
-            setTileAt(x, y, ((x + y) % 7 == 0) ? FlowerGrassTile : GrassTile);
-        }
-    }
-    for (int y = 1; y <= 10; ++y) {
-        for (int x = 24; x < mapWidth() - 1; ++x) {
-            setTileAt(x, y, ((x + y) % 5 == 0) ? IceTile : SnowTile);
-        }
-    }
-    for (int y = 14; y <= 22; ++y) {
-        for (int x = 29; x <= 35; ++x) {
-            setTileAt(x, y, (x >= 32) ? CaveFloorTile : DarkGroundTile);
+    // Ragged elevation bands replace rectangular grass and snow shelves.
+    // The two-tile transition bands let foothill scrub thin naturally into
+    // exposed mountain earth and, higher up, wind-packed snow.
+    for (int y = 1; y < mapHeight() - 1; ++y) {
+        for (int x = 1; x < mapWidth() - 1; ++x) {
+            const int terrainNoise = (x * 37 + y * 61 + x * y * 7) % 100;
+            const int greenEdge = 18 + ((y * 11 + y * y * 3) % 6);
+            if (y >= 9 && (x <= greenEdge || (x <= greenEdge + 2 && terrainNoise < 42))) {
+                setTileAt(x, y, terrainNoise < 14 ? FlowerGrassTile : GrassTile);
+            }
+
+            const int snowLine = 5 + ((x * 7 + x * x * 3) % 5);
+            if (x >= 18 && (y <= snowLine || (y <= snowLine + 2 && terrainNoise < 48))) {
+                setTileAt(x, y, terrainNoise < 18 ? IceTile : SnowTile);
+            }
+
+            const int caveDx = x - 34;
+            const int caveDy = y - 19;
+            const int caveDistance = caveDx * caveDx * 2 + caveDy * caveDy * 3;
+            if (caveDistance <= 42) {
+                setTileAt(x, y, caveDistance <= 20 ? CaveFloorTile : DarkGroundTile);
+            }
         }
     }
 
@@ -240,10 +249,18 @@ void TileMap::setShadowForestMap()
 
     for (int y = 1; y < mapHeight() - 1; ++y) {
         for (int x = 1; x < mapWidth() - 1; ++x) {
-            const int groveX = x / 3;
-            const int groveY = y / 3;
-            const int groveNoise = (groveX * 17 + groveY * 31 + groveX * groveY * 7) % 11;
-            setTileAt(x, y, groveNoise < 6 ? DarkGroundTile : GrassTile);
+            const QPoint groveCenters[]{
+                QPoint(5, 6), QPoint(17, 5), QPoint(31, 7),
+                QPoint(7, 20), QPoint(20, 22), QPoint(34, 21)
+            };
+            int nearestGrove = 10000;
+            for (const QPoint &center : groveCenters) {
+                const int dx = x - center.x();
+                const int dy = y - center.y();
+                nearestGrove = qMin(nearestGrove, dx * dx + dy * dy);
+            }
+            const int raggedEdge = (x * 17 + y * 29 + x * y * 3) % 13;
+            setTileAt(x, y, nearestGrove < 18 + raggedEdge ? DarkGroundTile : GrassTile);
         }
     }
 
@@ -333,8 +350,28 @@ void TileMap::setFrozenShrineMap()
 
     for (int y = 2; y < mapHeight() - 2; ++y) {
         for (int x = 2; x < mapWidth() - 2; ++x) {
-            if ((x * 3 + y * 5) % 13 < 3) setTileAt(x, y, IceTile);
-            if (x > 27 && y > 16) setTileAt(x, y, CaveFloorTile);
+            const QPoint iceCenters[]{
+                QPoint(8, 7), QPoint(18, 20), QPoint(29, 8), QPoint(36, 17)
+            };
+            int nearestIce = 10000;
+            for (const QPoint &center : iceCenters) {
+                const int dx = x - center.x();
+                const int dy = y - center.y();
+                nearestIce = qMin(nearestIce, dx * dx + dy * dy);
+            }
+            const int raggedEdge = (x * 11 + y * 23 + x * y) % 9;
+            if (nearestIce < 10 + raggedEdge) setTileAt(x, y, IceTile);
+
+            const QPoint cavernCenters[]{QPoint(34, 22), QPoint(30, 27)};
+            int nearestCavern = 10000;
+            for (const QPoint &center : cavernCenters) {
+                const int dx = x - center.x();
+                const int dy = y - center.y();
+                nearestCavern = qMin(nearestCavern, dx * dx * 2 + dy * dy * 3);
+            }
+            if (nearestCavern < 38) {
+                setTileAt(x, y, nearestCavern < 21 ? CaveFloorTile : DarkGroundTile);
+            }
         }
     }
 
@@ -364,9 +401,14 @@ void TileMap::setFrozenShrineMap()
         setTileAt(32, y, MountainPathTile);
         setTileAt(33, y, MountainPathTile);
     }
-    for (int x = 30; x <= 34; ++x) {
-        for (int yy = 9; yy <= 14; ++yy) {
-            setTileAt(x, yy, IceTile);
+    for (int y = 7; y <= 16; ++y) {
+        for (int x = 27; x <= 37; ++x) {
+            const int dx = x - 32;
+            const int dy = y - 11;
+            const int edgeNoise = (x * 19 + y * 31 + x * y) % 11;
+            if (dx * dx * 2 + dy * dy * 3 < 34 + edgeNoise) {
+                setTileAt(x, y, IceTile);
+            }
         }
     }
 
@@ -417,7 +459,7 @@ void TileMap::draw(QPainter &painter, const QPointF &cameraOffset, const QSize &
                                    y * TileSize - cameraY,
                                    TileSize,
                                    TileSize);
-            drawOneTile(imagePainter, id, targetRect);
+            drawOneTile(imagePainter, id, targetRect, x, y);
             if (state.karma() > 24 && (id == DirtTile || id == MountainPathTile) && ((x * 17 + y * 31) % 7 == 0)) {
                 drawFlowers(imagePainter, targetRect, x, y);
             }
@@ -575,6 +617,12 @@ void TileMap::loadTile(int id, const QString &fileName, const QString &assetsRoo
             pixmap = pixmap.scaled(TileSize, TileSize, Qt::IgnoreAspectRatio, Qt::FastTransformation);
         }
         m_pixmaps.insert(id, pixmap);
+        QVector<QPixmap> variants;
+        variants << pixmap
+                 << pixmap.transformed(QTransform().scale(-1, 1), Qt::FastTransformation)
+                 << pixmap.transformed(QTransform().scale(1, -1), Qt::FastTransformation)
+                 << pixmap.transformed(QTransform().scale(-1, -1), Qt::FastTransformation);
+        m_tileVariants.insert(id, variants);
         qDebug() << "Tile loaded from PNG:" << "id=" << id << "name=" << m_tileNames.value(id) << "file=" << fullPath;
     } else {
         qWarning() << "Tile PNG missing. Using fallback rectangle:" << "id=" << id << "name=" << m_tileNames.value(id) << "file=" << fullPath;
@@ -586,10 +634,22 @@ QColor TileMap::fallbackColorFor(int tileId) const
     return m_fallbackColors.value(tileId, QColor(255, 0, 255));
 }
 
-void TileMap::drawOneTile(QPainter &painter, int tileId, const QRect &targetRect) const
+void TileMap::drawOneTile(QPainter &painter, int tileId, const QRect &targetRect,
+                          int tileX, int tileY) const
 {
     if (m_pixmaps.contains(tileId)) {
-        painter.drawPixmap(targetRect, m_pixmaps.value(tileId));
+        const bool organicTerrain = tileId == GrassTile || tileId == FlowerGrassTile
+                                    || tileId == MountainPathTile || tileId == DarkGroundTile
+                                    || tileId == CaveFloorTile || tileId == SnowTile
+                                    || tileId == IceTile;
+        const QVector<QPixmap> variants = m_tileVariants.value(tileId);
+        if (organicTerrain && variants.size() >= 4) {
+            const quint32 hash = static_cast<quint32>(tileX) * 73856093u
+                                 ^ static_cast<quint32>(tileY) * 19349663u;
+            painter.drawPixmap(targetRect, variants.at(static_cast<int>(hash & 3u)));
+        } else {
+            painter.drawPixmap(targetRect, m_pixmaps.value(tileId));
+        }
         return;
     }
 

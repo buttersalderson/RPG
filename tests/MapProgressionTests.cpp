@@ -253,6 +253,14 @@ int main(int argc, char **argv)
         ok &= require(!boss.encounterLine.trimmed().isEmpty()
                           && !boss.approachLine.trimmed().isEmpty(),
                       "every guardian needs distinct sanctum arrival and challenge buildup lines");
+        const QStringList prelude = bossPreludeForNumber(bossNumber);
+        const QStringList sparedEpilogue = bossEpilogueForNumber(bossNumber, true);
+        const QStringList defeatedEpilogue = bossEpilogueForNumber(bossNumber, false);
+        ok &= require(prelude.size() >= 3
+                          && sparedEpilogue.size() >= 2
+                          && defeatedEpilogue.size() >= 2
+                          && sparedEpilogue != defeatedEpilogue,
+                      "every guardian needs a substantial pre-story and distinct mercy/defeat aftermath");
         QString deck;
         for (int pattern : boss.attackPatterns) deck += QString::number(pattern) + QLatin1Char(',');
         attackDecks.insert(deck);
@@ -283,6 +291,9 @@ int main(int argc, char **argv)
                       "battle loading must use the same boss ID as map progression");
         ok &= require(loadedBoss.name() == boss.displayName,
                       "battle loading must use the same boss name as the overworld");
+        ok &= require(loadedBoss.encounterLine() == boss.encounterLine
+                          && loadedBoss.approachLine() == boss.approachLine,
+                      "battle openings and first-turn telegraphs must retain each boss's authored voice");
         ok &= require(!loadedBoss.sprite().isNull() && !loadedBoss.hitSprite().isNull(),
                       "every catalog boss must have readable battle art");
         ok &= require(!loadedBoss.sadSprite().isNull(),
@@ -656,6 +667,13 @@ int main(int argc, char **argv)
                       "procedural map must have a walkable spawn-to-exit route");
         ok &= require(!containsTile(map, TileMap::NatureTile),
                       "procedural maps must not contain the old tree-icon placeholder tile");
+        ok &= require(containsTile(map, TileMap::DarkGroundTile)
+                          && containsTile(map, TileMap::CaveFloorTile)
+                          && containsTile(map, TileMap::IceTile)
+                          && containsTile(map, TileMap::StonePathTile)
+                          && containsTile(map, TileMap::CliffTile)
+                          && containsTile(map, TileMap::WaterTile),
+                      "Spirit Realm seeds must preserve the dark, ice, path, cliff, and water terrain language");
 
         GameState spiritState;
         spiritState.setBossNumber(bossNumber);
@@ -787,6 +805,19 @@ int main(int argc, char **argv)
     }
     ok &= require(outfitFingerprints.size() == 8,
                   "outfit choices must be distinct PNG artwork rather than runtime hue variants");
+
+    const QStringList battleBackgrounds{
+        QStringLiteral("bhulu_forest.png"), QStringLiteral("setok_gale_pass.png"),
+        QStringLiteral("lemlema_crowroot_shrine.png"), QStringLiteral("kiri_memory_peak.png"),
+        QStringLiteral("khyaak_ember_cavern.png"), QStringLiteral("pahiro_stone_chamber.png"),
+        QStringLiteral("kaalo_shadow_sanctuary.png"), QStringLiteral("simsime_frozen_sanctuary.png")
+    };
+    for (const QString &fileName : battleBackgrounds) {
+        const QImage arena(QString::fromUtf8(TEST_ASSETS_ROOT)
+                           + QStringLiteral("/battle/backgrounds/") + fileName);
+        ok &= require(!arena.isNull() && arena.width() >= 800 && arena.height() >= 600,
+                      "every boss arena must be a readable report-quality image");
+    }
 
     int pngCount = 0;
     QDirIterator assets(QString::fromUtf8(TEST_ASSETS_ROOT),

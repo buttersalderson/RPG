@@ -80,6 +80,7 @@ public:
 private:
     QVector<QVector<int>> m_tiles;
     QHash<int, QPixmap> m_pixmaps;
+    QHash<int, QVector<QPixmap>> m_tileVariants;
     QHash<int, QColor> m_fallbackColors;
     QHash<int, QString> m_tileNames;
     QSet<QPoint> m_decorationCollisionTiles;
@@ -90,7 +91,8 @@ private:
     void resizeAndFill(int width, int height, int tileId);
     void loadTile(int id, const QString &fileName, const QString &assetsRootPath);
     QColor fallbackColorFor(int tileId) const;
-    void drawOneTile(QPainter &painter, int tileId, const QRect &targetRect) const;
+    void drawOneTile(QPainter &painter, int tileId, const QRect &targetRect,
+                     int tileX, int tileY) const;
     void drawFlowers(QPainter &painter, const QRect &targetRect, int tileX, int tileY) const;
 };
 

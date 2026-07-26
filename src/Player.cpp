@@ -123,6 +123,7 @@ Player::Player()
 void Player::load(const QString &assetsRootPath)
 {
     m_assetsRootPath = assetsRootPath;
+    m_loadedAppearanceKey.clear();
     const QString playerPath = QDir(assetsRootPath).filePath(characterSpriteFile(0));
     const QPixmap loaded = loadCharacterAppearance(assetsRootPath, 0, 0, 0, 0);
 
@@ -134,10 +135,14 @@ void Player::load(const QString &assetsRootPath)
     if (!loaded.isNull() && loaded.width() >= 16 && loaded.height() >= 16) {
         m_spriteSheet = loaded;
         m_hasSpriteSheet = true;
+        m_loadedAppearanceKey = QStringLiteral("%1|0|0|0|0").arg(m_assetsRootPath);
         qDebug() << "Player 4x4 sprite sheet loaded:" << playerPath;
     } else if (!loaded.isNull()) {
         m_singleSprite = trimTransparentBorder(loaded);
         m_hasSingleSprite = !m_singleSprite.isNull();
+        if (m_hasSingleSprite) {
+            m_loadedAppearanceKey = QStringLiteral("%1|0|0|0|0").arg(m_assetsRootPath);
+        }
         qDebug() << "Player single sprite loaded as full-body fallback:" << playerPath;
     } else {
         qWarning() << "Missing assets/characters/player.png. Using generated Nepali character fallback:" << playerPath;
@@ -309,10 +314,26 @@ void Player::draw(QPainter &painter, const QPointF &cameraOffset, const QSize &v
 
 void Player::setCustomization(int avatarIndex, int skinToneIndex, int outfitColorIndex, int hairStyleIndex)
 {
-    m_avatarIndex = qBound(0, avatarIndex, 1);
-    m_skinToneIndex = qBound(0, skinToneIndex, 3);
-    m_outfitColorIndex = qBound(0, outfitColorIndex, 3);
-    m_hairStyleIndex = qBound(0, hairStyleIndex, 3);
+    const int boundedAvatar = qBound(0, avatarIndex, 1);
+    const int boundedSkin = qBound(0, skinToneIndex, 3);
+    const int boundedOutfit = qBound(0, outfitColorIndex, 3);
+    const int boundedHair = qBound(0, hairStyleIndex, 3);
+    const QString appearanceKey = QStringLiteral("%1|%2|%3|%4|%5")
+                                      .arg(m_assetsRootPath)
+                                      .arg(boundedAvatar)
+                                      .arg(boundedSkin)
+                                      .arg(boundedOutfit)
+                                      .arg(boundedHair);
+
+    m_avatarIndex = boundedAvatar;
+    m_skinToneIndex = boundedSkin;
+    m_outfitColorIndex = boundedOutfit;
+    m_hairStyleIndex = boundedHair;
+
+    if (appearanceKey == m_loadedAppearanceKey
+        && (m_hasSpriteSheet || m_hasSingleSprite)) {
+        return;
+    }
 
     if (!m_assetsRootPath.isEmpty()) {
         const QPixmap loaded = loadCharacterAppearance(m_assetsRootPath,
@@ -326,10 +347,12 @@ void Player::setCustomization(int avatarIndex, int skinToneIndex, int outfitColo
                 m_spriteSheet = loaded;
                 m_hasSpriteSheet = true;
                 m_hasSingleSprite = false;
+                m_loadedAppearanceKey = appearanceKey;
             } else {
                 m_singleSprite = trimTransparentBorder(loaded);
                 m_hasSingleSprite = !m_singleSprite.isNull();
                 m_hasSpriteSheet = false;
+                m_loadedAppearanceKey = m_hasSingleSprite ? appearanceKey : QString();
             }
         }
     }

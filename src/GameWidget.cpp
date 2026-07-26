@@ -33,6 +33,7 @@
 #include <QPolygon>
 #include <QRadialGradient>
 #include <QScreen>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QVector>
@@ -75,6 +76,18 @@ QStringList hairNames()
         QStringLiteral("Chestnut"),
         QStringLiteral("Walnut")
     };
+}
+
+QString bossBackgroundFile(const QString &idPrefix)
+{
+    if (idPrefix.startsWith(QStringLiteral("bhulu"))) return QStringLiteral("bhulu_forest.png");
+    if (idPrefix.startsWith(QStringLiteral("setok"))) return QStringLiteral("setok_gale_pass.png");
+    if (idPrefix.startsWith(QStringLiteral("lemlema"))) return QStringLiteral("lemlema_crowroot_shrine.png");
+    if (idPrefix.startsWith(QStringLiteral("kiri"))) return QStringLiteral("kiri_memory_peak.png");
+    if (idPrefix.startsWith(QStringLiteral("khyaak"))) return QStringLiteral("khyaak_ember_cavern.png");
+    if (idPrefix.startsWith(QStringLiteral("pahiro"))) return QStringLiteral("pahiro_stone_chamber.png");
+    if (idPrefix.startsWith(QStringLiteral("kaalo"))) return QStringLiteral("kaalo_shadow_sanctuary.png");
+    return QStringLiteral("simsime_frozen_sanctuary.png");
 }
 
 QFont soulFont(int pointSize, int weight = QFont::Normal, double tracking = 0.0)
@@ -148,6 +161,8 @@ GameWidget::GameWidget(QWidget *parent)
       m_uiAnimationMs(0),
       m_menuIndex(0),
       m_settingsIndex(0),
+      m_musicVolumePercent(70),
+      m_sfxVolumePercent(75),
       m_gameOverIndex(0),
       m_newGameConfirmIndex(0),
       m_bossOutroMs(0),
@@ -187,6 +202,11 @@ GameWidget::GameWidget(QWidget *parent)
 
     loadMenuBackground();
 
+    QSettings preferences;
+    m_musicVolumePercent = qBound(0, preferences.value(QStringLiteral("audio/musicPercent"), 70).toInt(), 100);
+    m_sfxVolumePercent = qBound(0, preferences.value(QStringLiteral("audio/sfxPercent"), 75).toInt(), 100);
+    m_audioSystem.setMusicVolume(m_musicVolumePercent / 100.0);
+    m_audioSystem.setSfxVolume(m_sfxVolumePercent / 100.0);
     m_overworldScene.load(m_assetsRootPath);
     m_battleSystem.load(m_assetsRootPath);
     m_dialogSystem.load(m_assetsRootPath);
@@ -297,8 +317,19 @@ void GameWidget::keyPressEvent(QKeyEvent *event)
     }
 
     if (m_sceneMode == SceneMode::Settings) {
-        if (key == Qt::Key_Escape || key == Qt::Key_Z || key == Qt::Key_Return || key == Qt::Key_Enter) {
+        if (key == Qt::Key_Escape) {
             m_sceneMode = SceneMode::MainMenu;
+        } else if (key == Qt::Key_Up || key == Qt::Key_W) {
+            m_settingsIndex = (m_settingsIndex + 2) % 3;
+        } else if (key == Qt::Key_Down || key == Qt::Key_S) {
+            m_settingsIndex = (m_settingsIndex + 1) % 3;
+        } else if (key == Qt::Key_Left || key == Qt::Key_A) {
+            adjustSelectedSetting(-10);
+        } else if (key == Qt::Key_Right || key == Qt::Key_D) {
+            adjustSelectedSetting(10);
+        } else if (key == Qt::Key_Z || key == Qt::Key_Return || key == Qt::Key_Enter) {
+            if (m_settingsIndex == 2) m_sceneMode = SceneMode::MainMenu;
+            else adjustSelectedSetting(10);
         }
         return;
     }
@@ -1167,31 +1198,56 @@ void GameWidget::drawSettings(QPainter &painter)
 {
     drawMenuBackground(painter, true);
 
-    const QRect panel(120, 86, WindowWidth - 240, 410);
+    const QRect panel(120, 64, WindowWidth - 240, 472);
     drawPanel(painter, panel, 218);
 
     painter.setPen(QColor(255, 245, 215));
-    painter.setFont(soulFont(25, QFont::DemiBold, 0.7));
-    painter.drawText(QRect(0, 115, WindowWidth, 50), Qt::AlignCenter, QStringLiteral("Settings / Controls"));
+    painter.setFont(soulFont(24, QFont::DemiBold, 0.7));
+    painter.drawText(QRect(0, 84, WindowWidth, 42), Qt::AlignCenter, QStringLiteral("Settings"));
 
-    painter.setFont(QFont(QStringLiteral("Arial"), 11));
-    painter.setPen(QColor(230, 234, 230));
-    painter.drawText(QRect(155, 180, WindowWidth - 310, 226),
+    const auto drawVolume = [&](int index, const QString &label, int percent) {
+        const QRect row = settingsRowRect(index);
+        const bool selected = m_settingsIndex == index;
+        painter.setBrush(selected ? QColor(74, 53, 31, 232) : QColor(11, 14, 21, 220));
+        painter.setPen(QPen(selected ? QColor(246, 185, 82) : QColor(115, 101, 80), selected ? 2 : 1));
+        painter.drawRoundedRect(row, 8, 8);
+        painter.setFont(soulFont(12, QFont::DemiBold));
+        painter.setPen(selected ? QColor(255, 235, 185) : QColor(224, 225, 220));
+        painter.drawText(QRect(row.left() + 16, row.top() + 4, 160, 24),
+                         Qt::AlignLeft | Qt::AlignVCenter, label);
+        painter.setFont(QFont(QStringLiteral("Arial"), 9, QFont::Bold));
+        painter.drawText(QRect(row.right() - 82, row.top() + 4, 64, 24),
+                         Qt::AlignRight | Qt::AlignVCenter,
+                         percent == 0 ? QStringLiteral("MUTED") : QStringLiteral("%1%").arg(percent));
+        const QRect meter(row.left() + 176, row.top() + 31, row.width() - 210, 9);
+        painter.fillRect(meter, QColor(4, 6, 10, 230));
+        for (int i = 0; i < 10; ++i) {
+            const QRect segment(meter.left() + i * meter.width() / 10 + 1, meter.top() + 1,
+                                meter.width() / 10 - 3, meter.height() - 2);
+            painter.fillRect(segment, i * 10 < percent
+                                         ? QColor(229, 159 + i * 3, 66)
+                                         : QColor(53, 57, 65));
+        }
+        painter.setFont(QFont(QStringLiteral("Arial"), 8));
+        painter.setPen(QColor(165, 169, 173));
+        painter.drawText(QRect(row.left() + 16, row.bottom() - 17, 150, 14),
+                         Qt::AlignLeft, QStringLiteral("A / D or ← / →"));
+    };
+    drawVolume(0, QStringLiteral("Music volume"), m_musicVolumePercent);
+    drawVolume(1, QStringLiteral("Effects volume"), m_sfxVolumePercent);
+
+    painter.setPen(QColor(220, 224, 222));
+    painter.setFont(QFont(QStringLiteral("Arial"), 9));
+    painter.drawText(QRect(155, 276, WindowWidth - 310, 124),
                      Qt::AlignLeft | Qt::TextWordWrap,
-                     QStringLiteral("Move: WASD or Arrow Keys\n"
-                                    "Talk / Confirm: Z, Enter, or E\n"
-                                    "Quest Journal: Q\n"
-                                    "Careful movement: Hold Shift\n"
-                                    "Close / Menu: Esc\n"
-                                    "Fullscreen: F11 or Alt+Enter\n"
-                                    "Small window: F10\n\n"
-                                    "Battle: Left/Right chooses an action; WASD dodges attacks.\n"
-                                    "Regional side quests unlock battle utilities on keys 1-4.\n"
-                                    "Shrine Warrior, Shaman, and Guardian ranks strengthen those utilities.\n"
-                                    "Guardians remain sealed until their region's preparation quest is complete.\n"
-                                    "Progress auto-saves after major choices and map changes."));
+                     QStringLiteral("EXPLORE   WASD / Arrows: move    Shift: careful step    Z / E: interact    Q: journal\n"
+                                    "BATTLE    Left/Right: action    Z/Enter: confirm    WASD: dodge    Shift: focus\n"
+                                    "UTILITY   1 Wind Step    2 Thread Ward    3 Hearth Prayer    4 Spirit Sight\n"
+                                    "DISPLAY   F11 or Alt+Enter: fullscreen    F10: small window\n\n"
+                                    "Progress auto-saves after major choices, battles, and map changes."));
 
-    drawMenuButton(painter, settingsBackButtonRect(), QStringLiteral("Back"), true, QStringLiteral("Z / Enter / Esc / Mouse"));
+    drawMenuButton(painter, settingsBackButtonRect(), QStringLiteral("Back"),
+                   m_settingsIndex == 2, QStringLiteral("Z / Enter / Esc / Mouse"));
 }
 
 void GameWidget::drawGameOver(QPainter &painter)
@@ -1221,7 +1277,8 @@ void GameWidget::drawGameOver(QPainter &painter)
     };
 
     for (int i = 0; i < options.size(); ++i) {
-        drawMenuButton(painter, gameOverButtonRect(i), options.at(i), i == m_gameOverIndex);
+        drawMenuButton(painter, gameOverButtonRect(i), options.at(i), i == m_gameOverIndex,
+                       QString(), 14);
     }
 }
 
@@ -1232,18 +1289,29 @@ void GameWidget::drawBossOutro(QPainter &painter)
     const double seconds = m_bossOutroMs / 1000.0;
     const int revealAlpha = qBound(0, m_bossOutroMs * 255 / 700, 255);
 
-    QLinearGradient sky(0, 0, 0, WindowHeight);
-    sky.setColorAt(0.0, QColor(7, 11, 29));
-    sky.setColorAt(0.55, QColor(accent.red() / 5, accent.green() / 5, accent.blue() / 4));
-    sky.setColorAt(1.0, QColor(4, 5, 12));
-    painter.fillRect(QRect(0, 0, WindowWidth, WindowHeight), sky);
+    if (!m_bossOutroBackground.isNull()) {
+        painter.drawPixmap(QRect(0, 0, WindowWidth, WindowHeight), m_bossOutroBackground,
+                           m_bossOutroBackground.rect());
+        QLinearGradient memoryShade(0, 0, 0, WindowHeight);
+        memoryShade.setColorAt(0.0, QColor(3, 7, 18, 130));
+        memoryShade.setColorAt(0.48, QColor(accent.red() / 8, accent.green() / 8,
+                                            accent.blue() / 7, 164));
+        memoryShade.setColorAt(1.0, QColor(2, 3, 9, 238));
+        painter.fillRect(QRect(0, 0, WindowWidth, WindowHeight), memoryShade);
+    } else {
+        QLinearGradient sky(0, 0, 0, WindowHeight);
+        sky.setColorAt(0.0, QColor(7, 11, 29));
+        sky.setColorAt(0.55, QColor(accent.red() / 5, accent.green() / 5, accent.blue() / 4));
+        sky.setColorAt(1.0, QColor(4, 5, 12));
+        painter.fillRect(QRect(0, 0, WindowWidth, WindowHeight), sky);
 
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(8, 10, 18, 235));
-    painter.drawPolygon(QPolygon()
-                        << QPoint(0, 470) << QPoint(125, 315) << QPoint(232, 418)
-                        << QPoint(390, 245) << QPoint(535, 405) << QPoint(655, 300)
-                        << QPoint(800, 465) << QPoint(800, 600) << QPoint(0, 600));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(8, 10, 18, 235));
+        painter.drawPolygon(QPolygon()
+                            << QPoint(0, 470) << QPoint(125, 315) << QPoint(232, 418)
+                            << QPoint(390, 245) << QPoint(535, 405) << QPoint(655, 300)
+                            << QPoint(800, 465) << QPoint(800, 600) << QPoint(0, 600));
+    }
 
     const QPointF bellCenter(400.0, 228.0);
     painter.save();
@@ -1451,11 +1519,61 @@ void GameWidget::applyCharacterCreatorAndStart()
         if (ok && captureArea >= 1 && captureArea <= 5) {
             m_gameState.setBossNumber((captureArea - 1) * 3 + 1);
         }
+        const int captureBoss = qEnvironmentVariableIntValue("GAULEY_CAPTURE_BOSS", &ok);
+        if (ok && captureBoss >= 1) {
+            m_gameState.setBossNumber(captureBoss);
+        }
+        if (qEnvironmentVariable("GAULEY_CAPTURE_SCENE").compare(
+                QStringLiteral("boss"), Qt::CaseInsensitive) == 0
+            && m_gameState.currentAreaNumber() <= 4) {
+            const QStringList regionalVows{
+                QStringLiteral("area1_temple_offering"),
+                QStringLiteral("area2_repair_shrine"),
+                QStringLiteral("area3_investigate_spirit"),
+                QStringLiteral("area4_rescue_pilgrim")
+            };
+            m_gameState.completeSideQuest(regionalVows.at(m_gameState.currentAreaNumber() - 1));
+        }
     }
     m_overworldScene.reloadAreaFromState();
     saveMemory();
     m_audioSystem.fadeToOverworld();
     startTransition(SceneMode::Overworld);
+    const QString captureScene = qEnvironmentVariable("GAULEY_CAPTURE_SCENE");
+    const bool captureBoss = captureScene.compare(QStringLiteral("boss"), Qt::CaseInsensitive) == 0;
+    const bool captureMiniboss = captureScene.compare(QStringLiteral("miniboss"), Qt::CaseInsensitive) == 0;
+    const bool captureEncounter = captureScene.compare(QStringLiteral("encounter"), Qt::CaseInsensitive) == 0;
+    const bool captureOutro = captureScene.compare(QStringLiteral("outro"), Qt::CaseInsensitive) == 0;
+    const bool captureGameOver = captureScene.compare(QStringLiteral("gameover"), Qt::CaseInsensitive) == 0;
+    if (captureGameOver) {
+        m_gameState.setPlayerHp(0);
+        startTransition(SceneMode::GameOver);
+        return;
+    }
+    if (captureOutro) {
+        const BossDefinition boss = bossDefinitionForNumber(m_gameState.bossNumber());
+        m_bossOutroMs = 0;
+        m_bossOutroBossNumber = m_gameState.bossNumber();
+        m_bossOutroChapter = m_gameState.currentAreaNumber();
+        m_bossOutroName = boss.displayName;
+        m_bossOutroResultLine = boss.spareDialog;
+        m_bossOutroSpared = true;
+        m_bossOutroBackground = QPixmap(
+            QDir(m_assetsRootPath).filePath(QStringLiteral("battle/backgrounds/%1")
+                                                .arg(bossBackgroundFile(boss.idPrefix))));
+        startTransition(SceneMode::BossOutro);
+        return;
+    }
+    if (captureBoss || captureMiniboss || captureEncounter) {
+        // Report/visual-QA capture only: enter the requested real encounter
+        // after the overworld transition settles. Normal play never sets this.
+        QTimer::singleShot(520, this, [this]() {
+            const QString scene = qEnvironmentVariable("GAULEY_CAPTURE_SCENE");
+            requestBattle(scene.compare(QStringLiteral("boss"), Qt::CaseInsensitive) == 0,
+                          scene.compare(QStringLiteral("miniboss"), Qt::CaseInsensitive) == 0);
+        });
+        return;
+    }
     if (qEnvironmentVariable("GAULEY_CAPTURE_DIALOG_NPC").compare(QStringLiteral("Kaji"), Qt::CaseInsensitive) == 0) {
         m_dialogSystem.startDialog(
             QStringLiteral("Kaji"),
@@ -1659,10 +1777,14 @@ void GameWidget::beginBossOutro()
     m_bossOutroName = m_battleSystem.enemyName();
     m_bossOutroResultLine = m_battleSystem.resultDialog();
     m_bossOutroSpared = m_battleSystem.result() == BattleSystem::Result::Spared;
+    const BossDefinition boss = bossDefinitionForNumber(m_bossOutroBossNumber);
+    m_bossOutroBackground = QPixmap(
+        QDir(m_assetsRootPath).filePath(QStringLiteral("battle/backgrounds/%1")
+                                            .arg(bossBackgroundFile(boss.idPrefix))));
 
     // Resolve rewards and queue the existing chapter-specific story before
     // showing the interlude, then checkpoint the completed victory.
-    m_overworldScene.resumeAfterBattle(true, false);
+    m_overworldScene.resumeAfterBattle(true, false, m_bossOutroSpared);
     m_pendingBattleScripted = false;
     m_pendingDungeonMiniboss = false;
     saveMemory();
@@ -1682,7 +1804,8 @@ void GameWidget::returnToOverworldAfterBattle()
         (result == BattleSystem::Result::Killed || result == BattleSystem::Result::Spared);
     const bool dungeonMinibossDefeated = m_pendingDungeonMiniboss &&
         (result == BattleSystem::Result::Killed || result == BattleSystem::Result::Spared);
-    m_overworldScene.resumeAfterBattle(bossDefeated, dungeonMinibossDefeated);
+    m_overworldScene.resumeAfterBattle(bossDefeated, dungeonMinibossDefeated,
+                                       result == BattleSystem::Result::Spared);
     m_pendingBattleScripted = false;
     m_pendingDungeonMiniboss = false;
     startTransition(SceneMode::Overworld);
@@ -1871,7 +1994,31 @@ QRect GameWidget::creatorRowRect(int index) const
 
 QRect GameWidget::settingsBackButtonRect() const
 {
-    return QRect(WindowWidth / 2 - 120, 420, 240, 45);
+    return QRect(WindowWidth / 2 - 120, 458, 240, 45);
+}
+
+QRect GameWidget::settingsRowRect(int index) const
+{
+    if (index == 0) return QRect(174, 134, 452, 56);
+    if (index == 1) return QRect(174, 202, 452, 56);
+    return settingsBackButtonRect();
+}
+
+void GameWidget::adjustSelectedSetting(int delta)
+{
+    if (m_settingsIndex == 0) {
+        m_musicVolumePercent = qBound(0, m_musicVolumePercent + delta, 100);
+        m_audioSystem.setMusicVolume(m_musicVolumePercent / 100.0);
+    } else if (m_settingsIndex == 1) {
+        m_sfxVolumePercent = qBound(0, m_sfxVolumePercent + delta, 100);
+        m_audioSystem.setSfxVolume(m_sfxVolumePercent / 100.0);
+        if (delta > 0 && m_sfxVolumePercent > 0) m_audioSystem.playBell();
+    } else {
+        return;
+    }
+    QSettings preferences;
+    preferences.setValue(QStringLiteral("audio/musicPercent"), m_musicVolumePercent);
+    preferences.setValue(QStringLiteral("audio/sfxPercent"), m_sfxVolumePercent);
 }
 
 QRect GameWidget::gameOverButtonRect(int index) const
@@ -1951,10 +2098,18 @@ void GameWidget::handleMouseAt(const QPoint &gamePoint, bool clicked)
             }
         }
     } else if (m_sceneMode == SceneMode::Settings) {
-        if (settingsBackButtonRect().contains(gamePoint)) {
-            hoveringButton = true;
-            if (clicked) {
-                m_sceneMode = SceneMode::MainMenu;
+        for (int i = 0; i < 3; ++i) {
+            if (settingsRowRect(i).contains(gamePoint)) {
+                hoveringButton = true;
+                m_settingsIndex = i;
+                if (clicked) {
+                    if (i == 2) {
+                        m_sceneMode = SceneMode::MainMenu;
+                    } else {
+                        adjustSelectedSetting(gamePoint.x() < settingsRowRect(i).center().x() ? -10 : 10);
+                    }
+                }
+                break;
             }
         }
     } else if (m_sceneMode == SceneMode::GameOver) {

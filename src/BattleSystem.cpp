@@ -9,6 +9,7 @@
 #include "GameState.h"
 
 #include <QDebug>
+#include <QDir>
 #include <QFont>
 #include <QKeyEvent>
 #include <QPainter>
@@ -69,6 +70,26 @@ BattleSystem::BattleSystem(GameState &state)
 void BattleSystem::load(const QString &assetsRootPath)
 {
     m_assetsRootPath = assetsRootPath;
+    m_battleBackgrounds.clear();
+    const QDir backgrounds(QDir(assetsRootPath).filePath(QStringLiteral("battle/backgrounds")));
+    const QHash<QString, QString> files{
+        {QStringLiteral("bhulu"), QStringLiteral("bhulu_forest.png")},
+        {QStringLiteral("setok"), QStringLiteral("setok_gale_pass.png")},
+        {QStringLiteral("lemlema"), QStringLiteral("lemlema_crowroot_shrine.png")},
+        {QStringLiteral("kiri"), QStringLiteral("kiri_memory_peak.png")},
+        {QStringLiteral("khyaak"), QStringLiteral("khyaak_ember_cavern.png")},
+        {QStringLiteral("pahiro"), QStringLiteral("pahiro_stone_chamber.png")},
+        {QStringLiteral("kaalo"), QStringLiteral("kaalo_shadow_sanctuary.png")},
+        {QStringLiteral("simsime"), QStringLiteral("simsime_frozen_sanctuary.png")}
+    };
+    for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
+        const QPixmap image(backgrounds.filePath(it.value()));
+        if (!image.isNull()) {
+            m_battleBackgrounds.insert(it.key(), image);
+        } else {
+            qWarning() << "Battle background missing:" << backgrounds.filePath(it.value());
+        }
+    }
 }
 
 void BattleSystem::startBattle(bool scriptedBossBattle, bool dungeonMinibossBattle)
@@ -92,13 +113,9 @@ void BattleSystem::startBattle(bool scriptedBossBattle, bool dungeonMinibossBatt
     const int bossLevel = qMax(1, m_state.bossNumber());
     m_attackMarkerVelocity = 1.20 + qMin(1.20, (bossLevel - 1) * 0.07);
     m_heartPosition = m_dodgeBox.center();
-    m_message = scriptedBossBattle
-        ? QStringLiteral("%1 [%2] blocks the road. Its attack rhythm is unlike the last guardian.")
-              .arg(m_enemy.name(), m_enemy.rankName())
-        : (dungeonMinibossBattle
-               ? QStringLiteral("%1 [%2] guards the dungeon cache. Break its pattern or calm its spirit.")
-                     .arg(m_enemy.name(), m_enemy.rankName())
-               : QStringLiteral("A Ban Jhankri leaps from the trees! Learn its rhythm and stay calm."));
+    m_message = m_enemy.encounterLine().isEmpty()
+        ? QStringLiteral("%1 steps into your path.").arg(m_enemy.name())
+        : m_enemy.encounterLine();
     m_enemyFlashMs = 0;
     m_heartInvincibleMs = 0;
     m_lastDamageTaken = 0;
@@ -119,12 +136,11 @@ void BattleSystem::startBattle(bool scriptedBossBattle, bool dungeonMinibossBatt
     m_traceSpawnCursor = 0;
     m_lastAdaptiveSegment = -1;
     m_lowHealthEnrageAnnounced = false;
-    if (m_utilityGuardCharges > 0) {
-        m_message += QStringLiteral(" Ganesh's thread will absorb the first unblocked hit; [2] raises a short ward.");
-    }
     if (m_vowUtilityRequired) {
-        m_message += QStringLiteral(" VOW GUARD: survive one turn and use [%1] %2 before attacks or ACT can reach the guardian.")
+        m_message += QStringLiteral(" VOW GUARD: during the first attack, press [%1] %2.")
                          .arg(requiredUtilityKey()).arg(requiredUtilityName());
+    } else if (m_utilityGuardCharges > 0) {
+        m_message += QStringLiteral(" Thread Ward will absorb one unblocked hit.");
     }
     m_resultDialog.clear();
     qDebug() << "Battle started:" << m_enemy.name() << "boss" << m_state.bossNumber();
@@ -181,6 +197,8 @@ void BattleSystem::drawBattleBackdrop(QPainter &painter, const QSize &viewportSi
     const bool ember = id.startsWith(QStringLiteral("khyaak"));
     const bool stone = id.startsWith(QStringLiteral("pahiro"));
     const bool crow = id.startsWith(QStringLiteral("kaalo"));
+    const bool finalBoss = m_scriptedBossBattle
+                           && id.startsWith(QStringLiteral("kiri_frozen_shrine"));
 
     QLinearGradient bg(0, 0, 0, viewportSize.height());
     bg.setColorAt(0.0, accent.darker(430));
@@ -268,6 +286,120 @@ void BattleSystem::drawBattleBackdrop(QPainter &painter, const QSize &viewportSi
         for (int radius = 55; radius < 360; radius += 52) painter.drawEllipse(center, radius, radius);
     }
 
+    // The hand-authored pixel arena is the visual foundation. Procedural
+    // elements below remain as animated atmosphere rather than replacing it.
+    if (const QPixmap *arena = battleBackground()) {
+        const double targetRatio = static_cast<double>(viewportSize.width()) / qMax(1, viewportSize.height());
+        const double sourceRatio = static_cast<double>(arena->width()) / qMax(1, arena->height());
+        QRectF source(0, 0, arena->width(), arena->height());
+        if (sourceRatio > targetRatio) {
+            const double croppedWidth = arena->height() * targetRatio;
+            source.setLeft((arena->width() - croppedWidth) / 2.0);
+            source.setWidth(croppedWidth);
+        } else {
+            const double croppedHeight = arena->width() / targetRatio;
+            source.setTop((arena->height() - croppedHeight) / 2.0);
+            source.setHeight(croppedHeight);
+        }
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        painter.drawPixmap(QRectF(QPointF(0, 0), QSizeF(viewportSize)), *arena, source);
+
+        // Preserve strong silhouettes and readable UI without flattening the art.
+        QLinearGradient readability(0, 0, 0, viewportSize.height());
+        readability.setColorAt(0.0, QColor(3, 5, 10, finalBoss ? 28 : 48));
+        readability.setColorAt(0.38, QColor(0, 0, 0, 8));
+        readability.setColorAt(1.0, QColor(0, 0, 0, 132));
+        painter.fillRect(QRect(QPoint(0, 0), viewportSize), readability);
+
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        if (forest || crow) {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), 105), 2,
+                                Qt::SolidLine, Qt::RoundCap));
+            for (int i = 0; i < 17; ++i) {
+                const int x = (i * 89 + m_phaseTimerMs / 16) % (viewportSize.width() + 60) - 30;
+                const int y = 48 + (i * 53 + m_phaseTimerMs / 35) % 350;
+                painter.drawArc(QRect(x, y, 25, 11), 15 * 16, 255 * 16);
+            }
+            if (crow) {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor(2, 2, 7, 125));
+                for (int i = 0; i < 6; ++i) {
+                    const int x = (65 + i * 139 + m_phaseTimerMs / 23) % (viewportSize.width() + 80) - 40;
+                    const int y = 65 + (i % 3) * 43;
+                    painter.drawPolygon(QPolygon{QPoint(x - 14, y), QPoint(x, y + 6),
+                                                  QPoint(x + 14, y), QPoint(x, y + 1)});
+                }
+            }
+        } else if (gale || ice) {
+            painter.setPen(QPen(QColor(accent.red(), accent.green(), accent.blue(), ice ? 145 : 112),
+                                ice ? 2 : 3, Qt::SolidLine, Qt::RoundCap));
+            if (ice) {
+                for (int i = 0; i < 32; ++i) {
+                    const int x = (i * 71 + m_phaseTimerMs / 9) % (viewportSize.width() + 40) - 20;
+                    const int y = (i * 47 + m_phaseTimerMs / 15) % 440;
+                    const int size = 2 + i % 3;
+                    painter.drawLine(x - size, y, x + size, y);
+                    painter.drawLine(x, y - size, x, y + size);
+                }
+            } else {
+                for (int y = 72; y < 390; y += 64) {
+                    const int drift = (m_phaseTimerMs / 8 + y * 2) % 170;
+                    painter.drawArc(QRect(-110 + drift, y, 480, 43), 15 * 16, 145 * 16);
+                    painter.drawArc(QRect(360 + drift / 3, y + 24, 410, 38), 15 * 16, 145 * 16);
+                }
+            }
+        } else if (ember) {
+            painter.setPen(Qt::NoPen);
+            for (int i = 0; i < 30; ++i) {
+                const int x = (i * 97 + m_phaseTimerMs / 6) % viewportSize.width();
+                const int y = 430 - ((i * 61 + m_phaseTimerMs / 4) % 390);
+                painter.setBrush(QColor(255, 105 + (i % 4) * 24, 42, 125 + (i % 3) * 35));
+                painter.drawEllipse(QPoint(x, y), 2 + i % 3, 4 + i % 5);
+            }
+        } else if (stone) {
+            painter.setPen(Qt::NoPen);
+            for (int i = 0; i < 18; ++i) {
+                const int x = (i * 101 + m_phaseTimerMs / 24) % viewportSize.width();
+                const int y = 110 + (i * 57 + m_phaseTimerMs / 42) % 310;
+                painter.setBrush(QColor(210, 180, 135, 42 + (i % 3) * 20));
+                painter.drawEllipse(QPoint(x, y), 2 + i % 2, 2 + i % 2);
+            }
+        }
+    }
+
+    if (finalBoss) {
+        // Kiri owns the whole arena rather than sharing the restrained regional
+        // treatment used by ordinary guardians.
+        QRadialGradient stormEye(QPointF(viewportSize.width() / 2.0, 150.0), 390.0);
+        stormEye.setColorAt(0.0, QColor(170, 226, 255, 82));
+        stormEye.setColorAt(0.42, QColor(61, 112, 178, 42));
+        stormEye.setColorAt(1.0, QColor(5, 8, 18, 0));
+        painter.fillRect(QRect(QPoint(0, 0), viewportSize), stormEye);
+
+        painter.setBrush(QColor(188, 229, 255, 38));
+        painter.setPen(QPen(QColor(190, 232, 255, 115), 2));
+        painter.drawPolygon(QPolygon{QPoint(-25, 390), QPoint(68, 195), QPoint(142, 390)});
+        painter.drawPolygon(QPolygon{QPoint(610, 390), QPoint(724, 170), QPoint(835, 390)});
+        painter.setBrush(Qt::NoBrush);
+        for (int band = 0; band < 5; ++band) {
+            const int drift = (m_phaseTimerMs / (10 + band * 2)) % 180;
+            painter.setPen(QPen(QColor(165, 218, 255, 55 + band * 8), 2 + band % 2));
+            painter.drawArc(QRect(-170 + drift, 70 + band * 52, 610, 74), 10 * 16, 155 * 16);
+            painter.drawArc(QRect(390 - drift / 3, 92 + band * 48, 590, 68), 15 * 16, 150 * 16);
+        }
+        painter.setPen(Qt::NoPen);
+        for (int i = 0; i < 52; ++i) {
+            const int x = (i * 67 + m_phaseTimerMs / 7) % (viewportSize.width() + 40) - 20;
+            const int y = (i * 43 + m_phaseTimerMs / 13) % 455;
+            const int size = 1 + i % 4;
+            painter.setBrush(i % 5 == 0 ? QColor(255, 236, 165, 170)
+                                        : QColor(177, 230, 255, 125));
+            painter.drawPolygon(QPolygon{QPoint(x, y - size * 2), QPoint(x + size, y),
+                                          QPoint(x, y + size * 2), QPoint(x - size, y)});
+        }
+    }
+
     // A themed horizon remains visible around the battle panels without
     // competing with bullets and text.
     QLinearGradient shade(0, 170, 0, viewportSize.height());
@@ -275,6 +407,39 @@ void BattleSystem::drawBattleBackdrop(QPainter &painter, const QSize &viewportSi
     shade.setColorAt(0.48, QColor(0, 0, 0, 80));
     shade.setColorAt(1.0, QColor(0, 0, 0, 215));
     painter.fillRect(QRect(QPoint(0, 150), QSize(viewportSize.width(), viewportSize.height() - 150)), shade);
+}
+
+const QPixmap *BattleSystem::battleBackground() const
+{
+    const QString id = m_enemy.id();
+    QString key;
+    if (id.startsWith(QStringLiteral("bhulu")) || id.startsWith(QStringLiteral("ban_jhankri"))) {
+        key = QStringLiteral("bhulu");
+    } else if (id.startsWith(QStringLiteral("setok"))) {
+        key = QStringLiteral("setok");
+    } else if (id.startsWith(QStringLiteral("lemlema"))) {
+        key = QStringLiteral("lemlema");
+    } else if (id.startsWith(QStringLiteral("kiri"))) {
+        key = QStringLiteral("kiri");
+    } else if (id.startsWith(QStringLiteral("khyaak"))) {
+        key = QStringLiteral("khyaak");
+    } else if (id.startsWith(QStringLiteral("pahiro"))) {
+        key = QStringLiteral("pahiro");
+    } else if (id.startsWith(QStringLiteral("kaalo"))) {
+        key = QStringLiteral("kaalo");
+    } else if (id.startsWith(QStringLiteral("simsime"))) {
+        key = QStringLiteral("simsime");
+    } else if (id == QStringLiteral("region_1_miniboss")) {
+        key = QStringLiteral("pahiro");
+    } else if (id == QStringLiteral("region_2_miniboss")) {
+        key = QStringLiteral("khyaak");
+    } else if (id == QStringLiteral("region_3_miniboss")) {
+        key = QStringLiteral("kaalo");
+    } else if (id == QStringLiteral("region_4_miniboss")) {
+        key = QStringLiteral("simsime");
+    }
+    const auto found = m_battleBackgrounds.constFind(key);
+    return found == m_battleBackgrounds.constEnd() ? nullptr : &found.value();
 }
 
 void BattleSystem::keyPress(int key)
@@ -328,7 +493,7 @@ void BattleSystem::mousePress(const QPointF &logicalPosition, const QSize &viewp
     }
 
     if (m_phase == Phase::FightBar) {
-        const QRect bar(viewportSize.width() / 2 - 170, 456, 340, 26);
+        const QRect bar = fightTimingBarRect(viewportSize);
         if (bar.adjusted(-20, -30, 20, 30).contains(point)) {
             confirm();
         }
@@ -380,21 +545,56 @@ bool BattleSystem::consumeHealSoundRequest()
 
 void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) const
 {
-    const QRect topPanel(20, 18, viewportSize.width() - 40, 194);
+    const bool finalBoss = m_scriptedBossBattle
+                           && m_enemy.id().startsWith(QStringLiteral("kiri_frozen_shrine"));
+    const bool emberArena = m_enemy.id().startsWith(QStringLiteral("khyaak"))
+                            || m_enemy.id() == QStringLiteral("region_2_miniboss");
+    const QRect topPanel = finalBoss ? QRect(10, 8, viewportSize.width() - 20, 204)
+                                    : QRect(20, 18, viewportSize.width() - 40, 194);
     const QColor accent = m_enemy.accentColor().isValid() ? m_enemy.accentColor() : QColor(160, 90, 90);
     QColor panelTone = accent.darker(650);
-    panelTone.setAlpha(236);
-    painter.fillRect(topPanel, panelTone);
-    QColor lowerAccent = accent.darker(235); lowerAccent.setAlpha(218);
-    QColor upperAccent = accent.darker(175); upperAccent.setAlpha(218);
+    panelTone.setAlpha(battleBackground() ? (finalBoss ? 102 : 132) : 236);
+    if (emberArena && battleBackground()) {
+        QLinearGradient volcanicGlass(topPanel.topLeft(), topPanel.bottomRight());
+        volcanicGlass.setColorAt(0.0, QColor(8, 10, 24, 218));
+        volcanicGlass.setColorAt(0.55, QColor(24, 12, 38, 190));
+        volcanicGlass.setColorAt(1.0, QColor(9, 8, 19, 218));
+        painter.fillRect(topPanel, volcanicGlass);
+    } else {
+        painter.fillRect(topPanel, panelTone);
+    }
+    QColor lowerAccent = emberArena ? QColor(42, 19, 58, 178) : accent.darker(235);
+    lowerAccent.setAlpha(battleBackground() ? (emberArena ? 178 : 142) : 218);
+    QColor upperAccent = emberArena ? QColor(83, 34, 92, 164) : accent.darker(175);
+    upperAccent.setAlpha(battleBackground() ? (emberArena ? 164 : 136) : 218);
     painter.fillRect(QRect(topPanel.left(), topPanel.bottom() - 36, topPanel.width(), 18), lowerAccent);
     painter.fillRect(QRect(topPanel.left(), topPanel.bottom() - 18, topPanel.width(), 18), upperAccent);
-    painter.setPen(QPen(accent.lighter(150), 2));
+    // drawRect also paints with the current brush. Animated ember particles
+    // leave an orange brush active, so explicitly disable filling before the
+    // border or it washes the entire header in orange.
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(emberArena ? QColor(196, 145, 236) : accent.lighter(165),
+                        finalBoss ? 4 : 2));
     painter.drawRect(topPanel.adjusted(0, 0, -1, -1));
 
-    painter.setPen(QColor(255, 248, 225));
-    painter.setFont(QFont(QStringLiteral("Cinzel"), 15, QFont::DemiBold));
-    painter.drawText(QRect(0, 24, viewportSize.width(), 28), Qt::AlignCenter, m_enemy.name());
+    if (finalBoss) {
+        QRadialGradient crownGlow(QPointF(viewportSize.width() / 2.0, 104.0), 230.0);
+        crownGlow.setColorAt(0.0, QColor(145, 215, 255, 86));
+        crownGlow.setColorAt(0.58, QColor(84, 147, 215, 34));
+        crownGlow.setColorAt(1.0, QColor(0, 0, 0, 0));
+        painter.fillRect(topPanel, crownGlow);
+        painter.setPen(QPen(QColor(196, 234, 255, 86), 2));
+        painter.setBrush(QColor(150, 215, 248, 28));
+        for (int x : {42, 104, 655, 717}) {
+            painter.drawPolygon(QPolygon{QPoint(x, topPanel.bottom() - 18),
+                                          QPoint(x + 25, 55),
+                                          QPoint(x + 51, topPanel.bottom() - 18)});
+        }
+    } else {
+        painter.setPen(QColor(255, 248, 225));
+        painter.setFont(QFont(QStringLiteral("Cinzel"), 15, QFont::DemiBold));
+        painter.drawText(QRect(0, 24, viewportSize.width(), 28), Qt::AlignCenter, m_enemy.name());
+    }
 
     const EnemyMood mood = enemyMood();
     int bob = static_cast<int>(std::sin(m_phaseTimerMs / 180.0) * 4.0);
@@ -408,7 +608,20 @@ void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) con
     } else if (mood == EnemyMood::Sad) {
         bob = 8 + static_cast<int>(std::sin(m_phaseTimerMs / 320.0) * 2.0);
     }
-    QRect enemyRect(viewportSize.width() / 2 - 96 + shake, 44 + bob, 192, 148);
+    QRect enemyRect = finalBoss
+        ? QRect(viewportSize.width() / 2 - 145 + shake, -7 + bob, 290, 218)
+        : QRect(viewportSize.width() / 2 - 96 + shake, 44 + bob, 192, 148);
+    const QString enemyId = m_enemy.id();
+    if (!finalBoss && enemyId.startsWith(QStringLiteral("setok"))) {
+        enemyRect.translate(static_cast<int>(qSin(m_phaseTimerMs / 240.0) * 7.0), 0);
+    } else if (!finalBoss && enemyId.startsWith(QStringLiteral("khyaak"))) {
+        enemyRect.translate(0, static_cast<int>(qSin(m_phaseTimerMs / 105.0) * 5.0));
+    } else if (!finalBoss && enemyId.startsWith(QStringLiteral("kaalo"))) {
+        enemyRect.translate(static_cast<int>(qSin(m_phaseTimerMs / 170.0) * 4.0),
+                            static_cast<int>(qCos(m_phaseTimerMs / 210.0) * 3.0));
+    } else if (!finalBoss && enemyId.startsWith(QStringLiteral("pahiro"))) {
+        enemyRect.translate(((m_phaseTimerMs / 90) % 2 == 0) ? -1 : 1, 1);
+    }
     if (mood == EnemyMood::Hurt) enemyRect = enemyRect.adjusted(-7, 11, 7, -3);
     if (mood == EnemyMood::Angry) enemyRect = enemyRect.adjusted(-4, -3, 4, 3);
 
@@ -417,11 +630,17 @@ void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) con
     if (mood == EnemyMood::Sad) aura = QColor(82, 145, 230);
     painter.setPen(QPen(QColor(aura.red(), aura.green(), aura.blue(), 130), 2));
     painter.setBrush(QColor(aura.red(), aura.green(), aura.blue(), 28));
-    painter.drawEllipse(enemyRect.adjusted(18, 4, -18, 4));
-    for (int ring = 0; ring < qMin(3, m_enemy.visualVariant()); ++ring) {
+    painter.drawEllipse(finalBoss ? enemyRect.adjusted(34, 2, -34, 12)
+                                  : enemyRect.adjusted(18, 4, -18, 4));
+    const int auraRings = finalBoss ? 3 : qMin(3, m_enemy.visualVariant());
+    for (int ring = 0; ring < auraRings; ++ring) {
         painter.setBrush(Qt::NoBrush);
-        painter.drawEllipse(enemyRect.adjusted(12 - ring * 5, -2 - ring * 4,
-                                               -12 + ring * 5, 10 + ring * 4));
+        painter.setPen(QPen(QColor(aura.red(), aura.green(), aura.blue(),
+                                   finalBoss ? 105 - ring * 22 : 130), finalBoss ? 2 + ring : 2));
+        painter.drawEllipse(enemyRect.adjusted((finalBoss ? 28 : 12) - ring * 6,
+                                               -2 - ring * 5,
+                                               -(finalBoss ? 28 : 12) + ring * 6,
+                                               12 + ring * 5));
     }
     QPixmap enemySprite = m_enemy.sprite();
     if (mood == EnemyMood::Hurt && !m_enemy.hurtSprite().isNull()) enemySprite = m_enemy.hurtSprite();
@@ -433,16 +652,31 @@ void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) con
         const QRect fitted(enemyRect.center().x() - spriteSize.width() / 2,
                            enemyRect.bottom() - spriteSize.height() + 1,
                            spriteSize.width(), spriteSize.height());
+        painter.save();
+        const QPointF pivot = fitted.center();
+        painter.translate(pivot);
+        if (!finalBoss && enemyId.startsWith(QStringLiteral("lemlema"))) {
+            painter.rotate(qSin(m_phaseTimerMs / 280.0) * 2.2);
+        } else if (!finalBoss && enemyId.startsWith(QStringLiteral("kaalo"))) {
+            const double wingPulse = 1.0 + qSin(m_phaseTimerMs / 115.0) * 0.035;
+            painter.scale(wingPulse, 1.0);
+        } else if (!finalBoss && enemyId.startsWith(QStringLiteral("simsime"))) {
+            const double spiritPulse = 1.0 + qSin(m_phaseTimerMs / 260.0) * 0.025;
+            painter.scale(spiritPulse, spiritPulse);
+            painter.setOpacity(0.90 + qSin(m_phaseTimerMs / 210.0) * 0.08);
+        } else if (!finalBoss && enemyId.startsWith(QStringLiteral("bhulu"))) {
+            painter.rotate(qSin(m_phaseTimerMs / 145.0) * 0.8);
+        }
+        painter.translate(-pivot);
         if (mood == EnemyMood::Sad) {
-            painter.save();
             painter.translate(fitted.center());
             painter.rotate(-3.5);
             painter.translate(-fitted.center());
             painter.drawPixmap(fitted, enemySprite);
-            painter.restore();
         } else {
             painter.drawPixmap(fitted, enemySprite);
         }
+        painter.restore();
     } else {
         painter.setPen(QPen(QColor(210, 245, 255), 3));
         painter.setBrush(QColor(60, 110, 145));
@@ -469,9 +703,29 @@ void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) con
         painter.drawLine(enemyRect.right() + 8, enemyRect.center().y(), enemyRect.right() + 24, enemyRect.center().y() - 8);
     }
 
-    const int hpWidth = 390;
-    const QRect hpBack(viewportSize.width() / 2 - hpWidth / 2, 176, hpWidth, 16);
+    if (finalBoss) {
+        const QRect titleBanner(24, 18, 262, 66);
+        painter.setBrush(QColor(4, 8, 18, 205));
+        painter.setPen(QPen(QColor(215, 237, 255, 165), 2));
+        painter.drawRoundedRect(titleBanner, 8, 8);
+        painter.setPen(QColor(245, 215, 135));
+        painter.setFont(QFont(QStringLiteral("Cinzel"), 8, QFont::Bold));
+        painter.drawText(QRect(titleBanner.left(), titleBanner.top() + 3,
+                               titleBanner.width(), 15), Qt::AlignCenter,
+                         QStringLiteral("FINAL GUARDIAN"));
+        painter.setPen(QColor(244, 249, 255));
+        painter.setFont(QFont(QStringLiteral("Cinzel"), 13, QFont::Bold));
+        painter.drawText(QRect(titleBanner.left() + 8, titleBanner.top() + 19,
+                               titleBanner.width() - 16, 42),
+                         Qt::AlignCenter | Qt::TextWordWrap, m_enemy.name());
+    }
+
+    const int hpWidth = finalBoss ? 470 : 390;
+    const int hpY = finalBoss ? 186 : 176;
+    const QRect hpBack(viewportSize.width() / 2 - hpWidth / 2, hpY, hpWidth, finalBoss ? 18 : 16);
     const int fill = static_cast<int>(hpWidth * (static_cast<double>(qMax(0, m_enemy.hp())) / qMax(1, m_enemy.maxHp())));
+    painter.fillRect(QRect(hpBack.left(), hpBack.top() - 20, hpBack.width(), 19),
+                     QColor(3, 7, 14, finalBoss ? 185 : 148));
     painter.fillRect(hpBack, QColor(60, 45, 55));
     painter.fillRect(QRect(hpBack.left(), hpBack.top(), fill, hpBack.height()), QColor(225, 70, 95));
     painter.setPen(QPen(QColor(255, 255, 255, 190), 1));
@@ -507,9 +761,16 @@ void BattleSystem::drawTopArea(QPainter &painter, const QSize &viewportSize) con
 
     if (m_phase == Phase::EnemyTurn) {
         const int remaining = qMax(0, enemyTurnDurationMs() - m_phaseTimerMs);
+        const QRect survivalPanel = finalBoss ? QRect(42, 92, 226, 22)
+                                              : QRect(38, 51, 202, 21);
+        painter.setBrush(QColor(3, 7, 14, 198));
+        painter.setPen(QPen(finalBoss ? QColor(210, 232, 255, 150)
+                                     : QColor(255, 230, 140, 135), 1));
+        painter.drawRoundedRect(survivalPanel, 6, 6);
         painter.setPen(QColor(255, 230, 140));
-        painter.drawText(QRect(40, 52, 180, 18), Qt::AlignLeft,
-                         QStringLiteral("Survive: %1.%2s  Hold Shift to micro-dodge")
+        painter.setFont(QFont(QStringLiteral("Arial"), 8, QFont::Bold));
+        painter.drawText(survivalPanel, Qt::AlignCenter,
+                         QStringLiteral("SURVIVE %1.%2s  •  SHIFT: FOCUS")
                              .arg(remaining / 1000)
                              .arg((remaining % 1000) / 100));
     }
@@ -625,24 +886,49 @@ void BattleSystem::drawDodgeBox(QPainter &painter) const
         availableUtilities << QStringLiteral("3 Hearth Prayer");
     if (m_state.upgradeRank(QStringLiteral("Shaman")) >= 3 || m_state.hasUtility(QStringLiteral("spirit_sight")))
         availableUtilities << QStringLiteral("4 Spirit Sight");
-    painter.setFont(QFont(QStringLiteral("Arial"), 8, QFont::Bold));
+    const QRectF utilityStrip(m_dodgeBox.left() + 7, m_dodgeBox.bottom() - 21,
+                              m_dodgeBox.width() - 14, 16);
+    painter.setBrush(QColor(4, 5, 9, 205));
+    painter.setPen(Qt::NoPen);
+    painter.drawRoundedRect(utilityStrip, 5, 5);
+    painter.setFont(QFont(QStringLiteral("Arial"), 7, QFont::Bold));
     painter.setPen(m_abilityCooldownMs > 0 ? QColor(135, 140, 150) : QColor(255, 222, 130));
-    painter.drawText(QRectF(m_dodgeBox.left(), m_dodgeBox.bottom() + 2, m_dodgeBox.width(), 16),
-                     Qt::AlignCenter,
+    painter.drawText(utilityStrip, Qt::AlignCenter,
                      QStringLiteral("%1%2")
-                         .arg(availableUtilities.isEmpty() ? QStringLiteral("No utilities unlocked")
+                         .arg(availableUtilities.isEmpty() ? QStringLiteral("Utilities unlock through regional vows")
                                                            : availableUtilities.join(QStringLiteral("   ")),
-                              m_abilityCooldownMs > 0 ? QStringLiteral("  [cooldown]") : QString()));
+                              m_abilityCooldownMs > 0 ? QStringLiteral("  •  COOLDOWN") : QString()));
 }
 void BattleSystem::drawBottomMenu(QPainter &painter, const QSize &viewportSize) const
 {
+    if (m_phase == Phase::FightBar) {
+        drawFightBar(painter, viewportSize);
+        return;
+    }
+    if (m_phase == Phase::ActMenu) {
+        drawSubmenu(painter, viewportSize, currentActOptions(),
+                    QStringLiteral("ACT — phase choices change with the boss"));
+        return;
+    }
+    if (m_phase == Phase::ItemMenu) {
+        drawSubmenu(painter, viewportSize, itemOptions(), QStringLiteral("ITEM — inventory"));
+        return;
+    }
+    if (m_phase == Phase::MercyMenu) {
+        drawSubmenu(painter, viewportSize, mercyOptions(), QStringLiteral("MERCY"));
+        return;
+    }
+
     const QRect messagePanel(38, 412, viewportSize.width() - 76, 64);
     painter.setBrush(QColor(10, 12, 20, 220));
     painter.setPen(QPen(QColor(240, 220, 170, 120), 2));
     painter.drawRoundedRect(messagePanel, 12, 12);
     painter.setPen(QColor(245, 245, 235));
-    painter.setFont(QFont(QStringLiteral("Arial"), 12, QFont::Bold));
+    const int messagePointSize = m_message.size() > 150 ? 9 : (m_message.size() > 105 ? 10 : 11);
+    painter.setFont(QFont(QStringLiteral("Arial"), messagePointSize, QFont::Bold));
     painter.drawText(messagePanel.adjusted(18, 6, -18, -6), Qt::TextWordWrap | Qt::AlignCenter, m_message);
+
+    if (m_phase != Phase::Menu) return;
 
     const QStringList labels{QStringLiteral("FIGHT"), QStringLiteral("ACT"), QStringLiteral("ITEM"), QStringLiteral("MERCY")};
     const QStringList hints{QStringLiteral("precision slider"),
@@ -663,27 +949,27 @@ void BattleSystem::drawBottomMenu(QPainter &painter, const QSize &viewportSize) 
         painter.setPen(QPen(selected ? QColor(255, 250, 220) : QColor(170, 180, 195), selected ? 3 : 2));
         painter.drawRoundedRect(rect, 12, 12);
         painter.setFont(QFont(QStringLiteral("Arial"), 13, QFont::Bold));
-        painter.setPen(selected ? QColor(25, 18, 12) : QColor(245, 245, 245));
-        painter.drawText(rect.adjusted(0, 3, 0, -13), Qt::AlignCenter, labels.at(i));
+        const QRect labelRect = rect.adjusted(0, 3, 0, -13);
+        painter.setPen(QColor(0, 0, 0, 210));
+        painter.drawText(labelRect.translated(1, 1), Qt::AlignCenter, labels.at(i));
+        painter.setPen(selected ? QColor(255, 251, 228) : QColor(245, 245, 245));
+        painter.drawText(labelRect, Qt::AlignCenter, labels.at(i));
         painter.setFont(QFont(QStringLiteral("Arial"), 8));
+        painter.setPen(selected ? QColor(47, 30, 17) : QColor(196, 202, 211));
         painter.drawText(rect.adjusted(0, 25, 0, -2), Qt::AlignCenter, hints.at(i));
     }
 
-    if (m_phase == Phase::FightBar) drawFightBar(painter, viewportSize);
-    if (m_phase == Phase::ActMenu) drawSubmenu(painter, viewportSize, currentActOptions(), QStringLiteral("ACT - phase choices change with the boss"));
-    if (m_phase == Phase::ItemMenu) drawSubmenu(painter, viewportSize, itemOptions(), QStringLiteral("ITEM - inventory"));
-    if (m_phase == Phase::MercyMenu) drawSubmenu(painter, viewportSize, mercyOptions(), QStringLiteral("MERCY"));
 }
 void BattleSystem::drawFightBar(QPainter &painter, const QSize &viewportSize) const
 {
-    const QRect panel(viewportSize.width() / 2 - 230, 438, 460, 58);
+    const QRect panel(viewportSize.width() / 2 - 250, 420, 500, 78);
     painter.setBrush(QColor(0, 0, 0, 235));
-    painter.setPen(QPen(QColor(255, 255, 255, 200), 2));
+    painter.setPen(QPen(QColor(241, 213, 148, 210), 2));
     painter.drawRoundedRect(panel, 10, 10);
 
-    const QRect bar(panel.left() + 36, panel.top() + 23, panel.width() - 72, 18);
+    const QRect bar = fightTimingBarRect(viewportSize);
     painter.setPen(QPen(Qt::white, 2));
-    painter.setBrush(QColor(45, 45, 55));
+    painter.setBrush(QColor(24, 27, 37));
     painter.drawRect(bar);
     const double tolerance = m_scriptedBossBattle
         ? bossStrikeTolerance(m_state.bossNumber()) : 0.08;
@@ -693,12 +979,27 @@ void BattleSystem::drawFightBar(QPainter &painter, const QSize &viewportSize) co
                            goodHalfWidth * 2, bar.height() - 8), QColor(215, 175, 65, 120));
     painter.fillRect(QRect(bar.center().x() - perfectHalfWidth, bar.top() + 2,
                            perfectHalfWidth * 2, bar.height() - 4), QColor(95, 210, 115));
+    painter.setPen(QPen(QColor(255, 255, 255, 48), 1));
+    for (int i = 1; i < 8; ++i) {
+        const int tickX = bar.left() + i * bar.width() / 8;
+        painter.drawLine(tickX, bar.top() + 2, tickX, bar.bottom() - 2);
+    }
     const int markerX = bar.left() + static_cast<int>(m_attackMarker * bar.width());
-    painter.fillRect(QRect(markerX - 3, bar.top() - 8, 6, bar.height() + 16), QColor(255, 245, 90));
-    painter.setFont(QFont(QStringLiteral("Arial"), 10, QFont::Bold));
+    const int pulse = 2 + qRound((qSin(m_phaseTimerMs / 70.0) + 1.0) * 1.5);
+    painter.fillRect(QRect(markerX - pulse - 3, bar.top() - 7, (pulse + 3) * 2,
+                           bar.height() + 14), QColor(255, 203, 56, 55));
+    painter.fillRect(QRect(markerX - 2, bar.top() - 9, 5, bar.height() + 18), QColor(255, 248, 120));
+    painter.setFont(QFont(QStringLiteral("Arial"), 9, QFont::Bold));
     painter.setPen(QColor(245, 245, 235));
-    painter.drawText(QRect(panel.left(), panel.top() + 3, panel.width(), 18), Qt::AlignCenter,
-                     QStringLiteral("Fast strike: narrow gold = GOOD, tiny green = PERFECT"));
+    const int successWindowPercent = qRound(tolerance * 200.0);
+    painter.drawText(QRect(panel.left() + 14, panel.top() + 5, panel.width() - 28, 18),
+                     Qt::AlignCenter,
+                     QStringLiteral("STRIKE TIMING  •  Gold: good  •  Green: perfect  •  Window: %1%")
+                         .arg(successWindowPercent));
+    painter.setFont(QFont(QStringLiteral("Arial"), 8, QFont::Bold));
+    painter.setPen(QColor(219, 190, 128));
+    painter.drawText(QRect(panel.left(), panel.bottom() - 19, panel.width(), 15),
+                     Qt::AlignCenter, QStringLiteral("Press Z / Enter or click to stop the marker"));
 }
 
 void BattleSystem::drawSubmenu(QPainter &painter, const QSize &viewportSize, const QStringList &options, const QString &title) const
@@ -719,7 +1020,7 @@ void BattleSystem::drawSubmenu(QPainter &painter, const QSize &viewportSize, con
         painter.drawRoundedRect(row, 7, 7);
         painter.setPen(selected ? QColor(20, 15, 10) : QColor(240, 240, 240));
         painter.drawText(row.adjusted(12, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                         QStringLiteral("%1  %2").arg(selected ? QStringLiteral("▶") : QStringLiteral(" ")).arg(options.at(i)));
+                         QStringLiteral("%1  %2").arg(selected ? QStringLiteral(">") : QStringLiteral(" ")).arg(options.at(i)));
     }
 }
 void BattleSystem::drawParticles(QPainter &painter) const
@@ -735,6 +1036,11 @@ void BattleSystem::drawParticles(QPainter &painter) const
 QRect BattleSystem::battleMenuButtonRect(int index) const
 {
     return QRect(82 + index * 170, 500, 130, 48);
+}
+
+QRect BattleSystem::fightTimingBarRect(const QSize &viewportSize) const
+{
+    return QRect(viewportSize.width() / 2 - 214, 451, 428, 22);
 }
 
 QRect BattleSystem::submenuRowRect(int index, const QSize &viewportSize) const
@@ -794,7 +1100,7 @@ void BattleSystem::confirm()
         QString message;
         int damage = 0;
         if (m_vowUtilityRequired && !m_vowUtilityDemonstrated) {
-            message = QStringLiteral("The Vow Guard turns the strike aside. During the dodge turn, use [%1] %2 to make the guardian vulnerable.")
+            message = QStringLiteral("VOW GUARD holds. Use [%1] %2 during this attack.")
                           .arg(requiredUtilityKey()).arg(requiredUtilityName());
         } else {
             const double bossTimingScale = m_scriptedBossBattle
@@ -925,8 +1231,11 @@ void BattleSystem::startEnemyTurn(const QString &message)
         m_lowHealthEnrageAnnounced = true;
         phaseMessage += QStringLiteral(" DESPERATION: low health empowers the guardian's attacks.");
     }
-    m_message = QStringLiteral("%1%2  %3 The guardian is watching your route.")
-                    .arg(message, phaseMessage, patternTelegraph(m_patternIndex));
+    QString tacticalRead = patternTelegraph(m_patternIndex);
+    if (m_enemyTurnNumber == 1 && !m_enemy.approachLine().isEmpty()) {
+        tacticalRead = QStringLiteral("%1 %2").arg(m_enemy.approachLine(), tacticalRead);
+    }
+    m_message = QStringLiteral("%1%2  %3").arg(message, phaseMessage, tacticalRead);
 }
 
 void BattleSystem::updateEnemyTurn(int deltaMs)
@@ -1504,6 +1813,17 @@ void BattleSystem::checkBulletHits()
                 || (b.collisionRule == 2 && m_heartMoving)) {
                 continue;
             }
+            const bool visualQaDodgeCapture =
+                qEnvironmentVariableIsSet("GAULEY_CAPTURE_PATH")
+                && qEnvironmentVariable("GAULEY_CAPTURE_BATTLE_PHASE")
+                       .compare(QStringLiteral("enemy"), Qt::CaseInsensitive) == 0;
+            if (visualQaDodgeCapture) {
+                // Keep report captures honest: show normal progression HP while
+                // allowing the automated input route to display a full pattern.
+                m_bullets.removeAt(i);
+                m_heartInvincibleMs = 180;
+                continue;
+            }
             if (m_shieldMs > 0 || m_dashInvincibleMs > 0) {
                 m_bullets.removeAt(i);
                 m_message = QStringLiteral("The projectile breaks against your protection.");
@@ -1569,7 +1889,8 @@ void BattleSystem::finishKilled()
     } else {
         m_state.addKarma(-1);
         m_state.addItem(QStringLiteral("Forest Herb"));
-        m_message = QStringLiteral("The goblin is defeated. You gain a Forest Herb, but Karma -1.");
+        m_message = QStringLiteral("%1 is defeated. You gain a Forest Herb, but Karma -1.")
+                        .arg(m_enemy.name());
     }
     m_result = Result::Killed;
     m_phase = Phase::Victory;
@@ -1588,7 +1909,8 @@ void BattleSystem::finishSpared()
     } else {
         m_state.addKarma(2);
         m_state.addItem(QStringLiteral("Marigold Mala"));
-        m_message = QStringLiteral("You spare the goblin. Karma +2 and it leaves a Marigold Mala.");
+        m_message = QStringLiteral("You spare %1. Karma +2; it leaves a Marigold Mala.")
+                        .arg(m_enemy.name());
     }
     m_result = Result::Spared;
     m_phase = Phase::Victory;

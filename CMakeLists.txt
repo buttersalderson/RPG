@@ -52,6 +52,22 @@ add_executable(GauleyKoByatha
 
 target_link_libraries(GauleyKoByatha PRIVATE Qt6::Widgets Qt6::Multimedia)
 
+# Optional report/level-design utility. It renders complete region layouts
+# with start and exit markers without affecting the playable build.
+add_executable(GauleyMapOverview EXCLUDE_FROM_ALL
+    tools/map_overview.cpp
+    src/TileMap.h
+    src/TileMap.cpp
+    src/ProceduralMap.h
+    src/ProceduralMap.cpp
+    src/GameState.h
+    src/GameState.cpp
+    src/BossCatalog.h
+    src/BossCatalog.cpp
+)
+target_include_directories(GauleyMapOverview PRIVATE src)
+target_link_libraries(GauleyMapOverview PRIVATE Qt6::Widgets)
+
 if(MSVC)
     target_compile_options(GauleyKoByatha PRIVATE /W4 /permissive-)
 else()

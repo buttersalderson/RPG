@@ -89,6 +89,8 @@ private:
     int m_uiAnimationMs;
     int m_menuIndex;
     int m_settingsIndex;
+    int m_musicVolumePercent;
+    int m_sfxVolumePercent;
     int m_gameOverIndex;
     int m_newGameConfirmIndex;
     int m_bossOutroMs;
@@ -98,6 +100,7 @@ private:
     bool m_bossOutroSpared;
     QString m_bossOutroName;
     QString m_bossOutroResultLine;
+    QPixmap m_bossOutroBackground;
     QString m_existingProgressSummary;
     bool m_pendingBattleScripted;
     bool m_pendingDungeonMiniboss;
@@ -169,8 +172,10 @@ private:
     QRect mainMenuButtonRect(int index) const;
     QRect newGameConfirmButtonRect(int index) const;
     QRect creatorRowRect(int index) const;
+    QRect settingsRowRect(int index) const;
     QRect settingsBackButtonRect() const;
     QRect gameOverButtonRect(int index) const;
+    void adjustSelectedSetting(int delta);
 };
 
 #endif // GAMEWIDGET_H

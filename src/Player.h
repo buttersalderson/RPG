@@ -52,6 +52,7 @@ private:
     bool m_hasSpriteSheet;
     bool m_hasSingleSprite;
     QString m_assetsRootPath;
+    QString m_loadedAppearanceKey;
     QPointF m_position;
     QPointF m_cameraOffset;
     Direction m_direction;

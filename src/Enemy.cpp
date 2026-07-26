@@ -73,6 +73,8 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
     m_sadSprite = QPixmap();
     m_angrySprite = QPixmap();
     m_hurtSprite = QPixmap();
+    m_encounterLine.clear();
+    m_approachLine.clear();
 
     const int bossNumber = qMax(1, state.bossNumber());
     if (dungeonMinibossBattle) {
@@ -106,6 +108,20 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
         m_accentColor = QVector<QColor>{QColor(168, 118, 73), QColor(230, 105, 54),
                                         QColor(92, 73, 145), QColor(115, 198, 238)}.at(area - 1);
         m_portraitFile = sprites.at(area - 1);
+        const QStringList encounters{
+            QStringLiteral("The cairn explodes upward. A Landslide Golem locks the cache beneath its stone fists."),
+            QStringLiteral("Blue fire races around the chamber as the Cave Imp Matriarch drops from the ceiling."),
+            QStringLiteral("Every candle dies. The Shadow Crow Alpha unfolds from the gate's reflection."),
+            QStringLiteral("The floor freezes underfoot as the Ice Wraith Keeper seals the final lock.")
+        };
+        const QStringList approaches{
+            QStringLiteral("Falling stone telegraphs each lane before impact."),
+            QStringLiteral("Khyaak's brood mixes ricocheting fire with sudden charges."),
+            QStringLiteral("The crow marks safe ground, then punishes anyone who trusts it too long."),
+            QStringLiteral("Blue frost punishes movement; orange frost punishes hesitation.")
+        };
+        m_encounterLine = encounters.at(area - 1);
+        m_approachLine = approaches.at(area - 1);
         m_visualVariant = area;
         const QString path = QDir(assetsRootPath).filePath(QStringLiteral("characters/%1").arg(sprites.at(area - 1)));
         m_sprite = loadCleanedPixmap(path);
@@ -140,6 +156,8 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
         m_spareDialog = QStringLiteral("The Ban Jhankri melts into the shadows and leaves the trail quiet.");
         m_accentColor = QColor(118, 220, 112);
         m_portraitFile = QStringLiteral("ban_jhankri.png");
+        m_encounterLine = QStringLiteral("A Ban Jhankri drops from the pines, mask tilted toward your heartbeat.");
+        m_approachLine = QStringLiteral("Watch the corners; the trickster attacks from wherever you stop looking.");
         m_visualVariant = 0;
 
         const QString path = QDir(assetsRootPath).filePath(QStringLiteral("battle/ban_jhankri_battle.png"));
@@ -177,6 +195,8 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
     m_spareDialog = boss.spareDialog;
     m_accentColor = boss.accentColor;
     m_portraitFile = boss.portraitFile;
+    m_encounterLine = boss.encounterLine;
+    m_approachLine = boss.approachLine;
     m_visualVariant = boss.visualVariant;
 
     const QString spritePath = QDir(assetsRootPath).filePath(QStringLiteral("battle/%1").arg(boss.battleSpriteFile));
@@ -204,6 +224,8 @@ int Enemy::maxHp() const { return m_maxHp; }
 int Enemy::damage() const { return m_damage; }
 int Enemy::defense() const { return m_defense; }
 QString Enemy::rankName() const { return m_rankName; }
+QString Enemy::encounterLine() const { return m_encounterLine; }
+QString Enemy::approachLine() const { return m_approachLine; }
 double Enemy::projectileSpeed() const { return m_projectileSpeed; }
 int Enemy::tired() const { return m_tired; }
 int Enemy::tiredMax() const { return m_tiredMax; }

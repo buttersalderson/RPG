@@ -1,6 +1,6 @@
 /*
     main.cpp
-    Starts the Qt application and opens the fixed-size game window.
+    Starts the Qt application and opens the scalable fullscreen game window.
 */
 
 #include <QApplication>
@@ -110,6 +110,10 @@ int main(int argc, char *argv[])
                 QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
                 QApplication::sendEvent(window.centralWidget(), &event);
             };
+            const auto releaseKey = [&window](int key) {
+                QKeyEvent event(QEvent::KeyRelease, key, Qt::NoModifier);
+                QApplication::sendEvent(window.centralWidget(), &event);
+            };
             int captureDelayMs = 80;
             if (captureScene.compare(QStringLiteral("creator"), Qt::CaseInsensitive) == 0) {
                 pressKey(Qt::Key_Return);
@@ -121,6 +125,53 @@ int main(int argc, char *argv[])
                 for (int i = 0; i < 5; ++i) pressKey(Qt::Key_Down);
                 pressKey(Qt::Key_Return);
                 captureDelayMs = 850;
+            } else if (captureScene.compare(QStringLiteral("boss"), Qt::CaseInsensitive) == 0
+                       || captureScene.compare(QStringLiteral("miniboss"), Qt::CaseInsensitive) == 0
+                       || captureScene.compare(QStringLiteral("encounter"), Qt::CaseInsensitive) == 0
+                       || captureScene.compare(QStringLiteral("outro"), Qt::CaseInsensitive) == 0
+                       || captureScene.compare(QStringLiteral("gameover"), Qt::CaseInsensitive) == 0) {
+                pressKey(Qt::Key_Return);
+                for (int i = 0; i < 5; ++i) pressKey(Qt::Key_Down);
+                pressKey(Qt::Key_Return);
+                captureDelayMs = 1450;
+                if (captureScene.compare(QStringLiteral("outro"), Qt::CaseInsensitive) == 0) {
+                    captureDelayMs = 2200;
+                } else if (captureScene.compare(QStringLiteral("gameover"), Qt::CaseInsensitive) == 0) {
+                    captureDelayMs = 1900;
+                }
+                const QString battlePhase = qEnvironmentVariable("GAULEY_CAPTURE_BATTLE_PHASE").toLower();
+                if (battlePhase == QStringLiteral("fight")) {
+                    QTimer::singleShot(1520, &window, [pressKey]() { pressKey(Qt::Key_Z); });
+                    captureDelayMs = 2150;
+                } else if (battlePhase == QStringLiteral("act")) {
+                    QTimer::singleShot(1520, &window, [pressKey]() {
+                        pressKey(Qt::Key_Right);
+                        pressKey(Qt::Key_Z);
+                    });
+                    captureDelayMs = 2150;
+                } else if (battlePhase == QStringLiteral("mercy")) {
+                    QTimer::singleShot(1520, &window, [pressKey]() {
+                        for (int i = 0; i < 3; ++i) pressKey(Qt::Key_Right);
+                        pressKey(Qt::Key_Z);
+                    });
+                    captureDelayMs = 2150;
+                } else if (battlePhase == QStringLiteral("enemy")) {
+                    QTimer::singleShot(1500, &window, [pressKey]() { pressKey(Qt::Key_Z); });
+                    QTimer::singleShot(1800, &window, [pressKey]() { pressKey(Qt::Key_Z); });
+                    QTimer::singleShot(2020, &window, [pressKey]() {
+                        pressKey(Qt::Key_Right);
+                        pressKey(Qt::Key_Shift);
+                    });
+                    QTimer::singleShot(2460, &window, [pressKey, releaseKey]() {
+                        releaseKey(Qt::Key_Right);
+                        pressKey(Qt::Key_Down);
+                    });
+                    QTimer::singleShot(2820, &window, [releaseKey]() {
+                        releaseKey(Qt::Key_Down);
+                        releaseKey(Qt::Key_Shift);
+                    });
+                    captureDelayMs = 3200;
+                }
             } else if (captureScene.compare(QStringLiteral("worldlife"), Qt::CaseInsensitive) == 0) {
                 pressKey(Qt::Key_Return);
                 for (int i = 0; i < 5; ++i) pressKey(Qt::Key_Down);
@@ -151,8 +202,27 @@ int main(int argc, char *argv[])
                 });
                 captureDelayMs = 1100;
             }
+            if (qEnvironmentVariableIsSet("GAULEY_CAPTURE_DIALOG_FULL")) {
+                QTimer::singleShot(1250, &window, [pressKey]() { pressKey(Qt::Key_Z); });
+                captureDelayMs = qMax(captureDelayMs, 1550);
+            }
+            bool customDelayOk = false;
+            const int customDelayMs = qEnvironmentVariableIntValue("GAULEY_CAPTURE_DELAY_MS",
+                                                                    &customDelayOk);
+            if (customDelayOk && customDelayMs >= 80 && customDelayMs <= 15000) {
+                captureDelayMs = customDelayMs;
+            }
             QTimer::singleShot(captureDelayMs, &window, [&window, capturePath]() {
-                window.centralWidget()->grab().save(capturePath);
+                QWidget *gameWidget = window.centralWidget();
+                const QRect bounds = gameWidget->rect();
+                const double scale = qMin(bounds.width() / 800.0, bounds.height() / 600.0);
+                const QSize frameSize(qRound(800.0 * scale), qRound(600.0 * scale));
+                const QRect frameRect((bounds.width() - frameSize.width()) / 2,
+                                      (bounds.height() - frameSize.height()) / 2,
+                                      frameSize.width(), frameSize.height());
+                gameWidget->grab(frameRect)
+                    .scaled(QSize(800, 600), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                    .save(capturePath);
                 QApplication::quit();
             });
         });

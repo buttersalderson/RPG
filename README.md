@@ -11,6 +11,8 @@ The project is a work in progress.
 - Villagers with routines, localized conversations, side quests, and persistent world memory.
 - Animated dogs, horses, cows, chickens, birds, goats, and yaks.
 - Choice-driven battles with FIGHT, ACT, ITEM, and MERCY actions.
+- Eight original pixel-art boss arenas with animated weather, embers, shadows, spirit effects, precision strike timing, and readable dodge telegraphs.
+- Persistent music and effects volume controls with keyboard and mouse support.
 - Karma, upgrades, relics, blessings, and multiple ending states.
 - Fullscreen 4:3 presentation with keyboard and mouse support.
 
@@ -56,7 +58,8 @@ extracted folder; Qt does not need to be installed on the player's computer.
 | Action | Keys |
 | --- | --- |
 | Move | WASD or arrow keys |
-| Interact / confirm | Z or Enter |
+| Interact | Z, E, or Enter |
+| Confirm menus | Z or Enter |
 | Quest journal | Q |
 | Cancel / menu | Escape |
 | Toggle fullscreen | F11 or Alt+Enter |

@@ -6,6 +6,7 @@
 #ifndef DIALOGSYSTEM_H
 #define DIALOGSYSTEM_H
 
+#include <QHash>
 #include <QPixmap>
 #include <QString>
 #include <QStringList>
@@ -39,6 +40,7 @@ private:
     bool m_finishedFlag;
     bool m_portraitRequested;
     QPixmap m_portrait;
+    QHash<QString, QPixmap> m_portraitCache;
 
     QString currentLine() const;
     void loadPortrait(const QString &portraitFileName);

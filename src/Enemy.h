@@ -29,6 +29,8 @@ public:
     int damage() const;
     int defense() const;
     QString rankName() const;
+    QString encounterLine() const;
+    QString approachLine() const;
     double projectileSpeed() const;
     int tired() const;
     int tiredMax() const;
@@ -76,6 +78,8 @@ private:
     QColor m_accentColor;
     QString m_portraitFile;
     QString m_rankName;
+    QString m_encounterLine;
+    QString m_approachLine;
     int m_visualVariant;
     QPixmap m_sprite;
     QPixmap m_hitSprite;
