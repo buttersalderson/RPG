@@ -1,6 +1,6 @@
 /*
     OverworldScene.h
-    Owns the tile map, player, NPCs, area progression, and disasters.
+    Owns the tile map, player, NPCs, and area progression.
 */
 #ifndef OVERWORLDSCENE_H
 #define OVERWORLDSCENE_H
@@ -15,7 +15,6 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
-class DisasterSystem;
 class GameState;
 class QPainter;
 class QSize;
@@ -43,7 +42,7 @@ struct MapTravelRequest
 class OverworldScene
 {
 public:
-    OverworldScene(GameState &state, DisasterSystem &disasterSystem);
+    explicit OverworldScene(GameState &state);
     void load(const QString &assetsRootPath);
     void reloadAreaFromState();
     void update(int deltaMs, const QSize &viewportSize, bool inputAllowed);
@@ -52,7 +51,8 @@ public:
     void keyRelease(int key);
     void resetPlayerToCurrentAreaStart();
     void resetTransientState();
-    void resumeAfterBattle(bool scriptedBossDefeated, bool dungeonMinibossDefeated = false);
+    void resumeAfterBattle(bool scriptedBossDefeated, bool dungeonMinibossDefeated = false,
+                           bool battleSpared = false);
     DialogRequest consumeDialogRequest();
     BattleRequest consumeBattleRequest();
     MapTravelRequest consumeMapTravelRequest();
@@ -92,13 +92,14 @@ private:
         QRect tileBounds;
     };
     GameState &m_state;
-    DisasterSystem &m_disasterSystem;
     QString m_assetsRootPath;
     TileMap m_tileMap;
     Player m_player;
     QVector<NPC> m_npcs;
     QVector<AmbientAnimal> m_animals;
     QHash<QString, QPixmap> m_worldSprites;
+    QHash<QString, QString> m_worldSpriteSources;
+    QVector<SpritePlacement> m_areaPlacements;
     int m_loadedAreaNumber;
     int m_loadedBossNumber;
     DialogRequest m_pendingDialog;
@@ -110,6 +111,7 @@ private:
     bool m_insideTemple;
     bool m_insideDungeon;
     bool m_insideBossSanctum;
+    bool m_bossChallengeDelivered;
     bool m_dungeonSwitchActive;
     int m_sanctumAnimationMs;
     QString m_currentTownName;
@@ -121,12 +123,15 @@ private:
     int nearestAnimalIndex(double rangePixels) const;
     QVector<TownZone> townZonesForArea() const;
     void updateTownPresence(int deltaMs);
-    QVector<SpritePlacement> placementsForArea() const;
+    const QVector<SpritePlacement> &placementsForArea() const;
+    QVector<SpritePlacement> buildPlacementsForArea() const;
+    void appendBiomeDecorations(QVector<SpritePlacement> &placements) const;
+    QRect placementWorldTarget(const SpritePlacement &placement) const;
+    QPoint placementFrontApproachTile(const SpritePlacement &placement) const;
     void drawClouds(QPainter &painter, const QSize &viewportSize) const;
-    void drawDecorations(QPainter &painter, bool foregroundLayer) const;
     void applyDecorationCollision();
     void clearInteractionArea(const QPoint &center, int radius);
-    void preserveSpawnToExitRoute();
+    void warnIfSpawnToExitRouteBlocked() const;
     void drawHud(QPainter &painter, const QSize &viewportSize) const;
     void drawInteractionBubble(QPainter &painter, const QSize &viewportSize) const;
     void drawKarmaTint(QPainter &painter, const QSize &viewportSize) const;
@@ -141,7 +146,9 @@ private:
     bool nearBossSanctumEntrance() const;
     bool nearSpiritTreasure() const;
     bool nearRegionalQuestObject() const;
+    bool playerIsOnApproachTile(const QPoint &tile) const;
     QPointF regionalQuestObjectPosition() const;
+    QPoint ganeshTempleEntranceTile() const;
     QPoint bossSanctumEntranceTile() const;
     QPoint dungeonEntranceTile() const;
     QString bossSanctumName() const;
@@ -155,7 +162,7 @@ private:
     void enterBossSanctum();
     void confrontBossInSanctum();
     QString currentDungeonId() const;
-    void rewardDungeonClear();
+    void rewardDungeonClear(bool spared);
     void collectSpiritTreasure();
     void collectRegionalQuestObject();
     void interactWithRegionalQuestGiver(const NPC &npc);

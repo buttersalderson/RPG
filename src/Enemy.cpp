@@ -5,6 +5,8 @@
 
 #include "Enemy.h"
 #include "BossCatalog.h"
+#include "BossHierarchy.h"
+#include "DamageSystem.h"
 #include "GameState.h"
 
 #include <QDebug>
@@ -12,7 +14,6 @@
 #include <QImage>
 #include <QtMath>
 #include <QtGlobal>
-#include <cmath>
 
 namespace
 {
@@ -52,11 +53,14 @@ Enemy::Enemy()
     : m_hp(80),
       m_maxHp(80),
       m_damage(10),
+      m_defense(0),
+      m_phaseCount(1),
       m_projectileSpeed(2.0),
       m_tired(0),
       m_tiredMax(2),
       m_marigoldOffers(0),
       m_accentColor(120, 210, 255),
+      m_rankName(bossRankName(BossRank::WanderingSpirit)),
       m_visualVariant(0)
 {
 }
@@ -69,10 +73,13 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
     m_sadSprite = QPixmap();
     m_angrySprite = QPixmap();
     m_hurtSprite = QPixmap();
+    m_encounterLine.clear();
+    m_approachLine.clear();
 
     const int bossNumber = qMax(1, state.bossNumber());
     if (dungeonMinibossBattle) {
         const int area = qBound(1, state.currentAreaNumber(), 4);
+        const BossCombatStats combat = dungeonWardenStats(area, state.newGamePlusCycle());
         const QStringList names{QStringLiteral("Landslide Golem"), QStringLiteral("Cave Imp Matriarch"),
                                 QStringLiteral("Shadow Crow Alpha"), QStringLiteral("Ice Wraith Keeper")};
         const QStringList sprites{QStringLiteral("landslide_rock_beast.png"), QStringLiteral("cave_imp.png"),
@@ -80,10 +87,13 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
         const QVector<QVector<int>> decks{{4, 6, 8}, {1, 3, 7}, {9, 7, 5}, {0, 2, 10}};
         m_id = QStringLiteral("region_%1_miniboss").arg(area);
         m_name = names.at(area - 1);
-        m_maxHp = 105 + area * 45 + state.newGamePlusCycle() * 35;
+        m_maxHp = combat.maxHp;
         m_hp = m_maxHp;
-        m_damage = 10 + area * 4 + state.newGamePlusCycle() * 2;
-        m_projectileSpeed = 2.1 + area * 0.25;
+        m_damage = combat.attack;
+        m_defense = combat.defense;
+        m_phaseCount = combat.phaseCount;
+        m_rankName = combat.rankName;
+        m_projectileSpeed = combat.projectileSpeed;
         m_tired = 0;
         m_tiredMax = 3;
         m_marigoldOffers = 0;
@@ -98,6 +108,20 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
         m_accentColor = QVector<QColor>{QColor(168, 118, 73), QColor(230, 105, 54),
                                         QColor(92, 73, 145), QColor(115, 198, 238)}.at(area - 1);
         m_portraitFile = sprites.at(area - 1);
+        const QStringList encounters{
+            QStringLiteral("The cairn explodes upward. A Landslide Golem locks the cache beneath its stone fists."),
+            QStringLiteral("Blue fire races around the chamber as the Cave Imp Matriarch drops from the ceiling."),
+            QStringLiteral("Every candle dies. The Shadow Crow Alpha unfolds from the gate's reflection."),
+            QStringLiteral("The floor freezes underfoot as the Ice Wraith Keeper seals the final lock.")
+        };
+        const QStringList approaches{
+            QStringLiteral("Falling stone telegraphs each lane before impact."),
+            QStringLiteral("Khyaak's brood mixes ricocheting fire with sudden charges."),
+            QStringLiteral("The crow marks safe ground, then punishes anyone who trusts it too long."),
+            QStringLiteral("Blue frost punishes movement; orange frost punishes hesitation.")
+        };
+        m_encounterLine = encounters.at(area - 1);
+        m_approachLine = approaches.at(area - 1);
         m_visualVariant = area;
         const QString path = QDir(assetsRootPath).filePath(QStringLiteral("characters/%1").arg(sprites.at(area - 1)));
         m_sprite = loadCleanedPixmap(path);
@@ -108,12 +132,16 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
         return;
     }
     if (!scriptedBossBattle) {
+        const BossCombatStats combat = wanderingSpiritStats(bossNumber, state.newGamePlusCycle());
         m_id = QStringLiteral("ban_jhankri_%1").arg(bossNumber);
         m_name = state.currentAreaNumber() >= 4 ? QStringLiteral("Icebound Ban Jhankri") : QStringLiteral("Ban Jhankri");
-        m_maxHp = 40 + bossNumber * 9 + state.newGamePlusCycle() * 28;
+        m_maxHp = combat.maxHp;
         m_hp = m_maxHp;
-        m_damage = 7 + bossNumber + state.newGamePlusCycle() * 3;
-        m_projectileSpeed = 1.9 + (0.13 * bossNumber) + state.newGamePlusCycle() * 0.15;
+        m_damage = combat.attack;
+        m_defense = combat.defense;
+        m_phaseCount = combat.phaseCount;
+        m_rankName = combat.rankName;
+        m_projectileSpeed = combat.projectileSpeed;
         m_tired = 0;
         m_tiredMax = 2;
         m_marigoldOffers = 0;
@@ -128,6 +156,8 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
         m_spareDialog = QStringLiteral("The Ban Jhankri melts into the shadows and leaves the trail quiet.");
         m_accentColor = QColor(118, 220, 112);
         m_portraitFile = QStringLiteral("ban_jhankri.png");
+        m_encounterLine = QStringLiteral("A Ban Jhankri drops from the pines, mask tilted toward your heartbeat.");
+        m_approachLine = QStringLiteral("Watch the corners; the trickster attacks from wherever you stop looking.");
         m_visualVariant = 0;
 
         const QString path = QDir(assetsRootPath).filePath(QStringLiteral("battle/ban_jhankri_battle.png"));
@@ -142,24 +172,18 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
     }
 
     const BossDefinition boss = bossDefinitionForNumber(bossNumber);
+    const BossCombatStats combat = scriptedBossStats(bossNumber, boss, state.newGamePlusCycle(),
+                                                      state.currentAreaNumber() == 5
+                                                          ? state.spiritRealmModifier() : QString());
     m_id = boss.scriptedId(bossNumber);
     m_name = boss.displayName;
-    m_maxHp = qRound(120.0 * std::pow(1.17, bossNumber - 1) * boss.hpScale
-                     * (1.0 + state.newGamePlusCycle() * 0.22));
+    m_maxHp = combat.maxHp;
     m_hp = m_maxHp;
-    m_damage = qRound(12.0 * std::pow(1.10, bossNumber - 1) * boss.damageScale
-                      * (1.0 + state.newGamePlusCycle() * 0.14));
-    m_projectileSpeed = 2.35 + (0.22 * (bossNumber - 1)) + boss.speedBonus
-                        + state.newGamePlusCycle() * 0.16;
-    if (state.currentAreaNumber() == 5) {
-        if (state.spiritRealmModifier() == QStringLiteral("Elite Spirits")) {
-            m_maxHp = qRound(m_maxHp * 1.28);
-            m_hp = m_maxHp;
-            m_damage = qRound(m_damage * 1.18);
-        } else if (state.spiritRealmModifier() == QStringLiteral("Monsoon Rush")) {
-            m_projectileSpeed += 0.35;
-        }
-    }
+    m_damage = combat.attack;
+    m_defense = combat.defense;
+    m_phaseCount = combat.phaseCount;
+    m_rankName = combat.rankName;
+    m_projectileSpeed = combat.projectileSpeed;
     m_attackPatterns = boss.attackPatterns;
     m_tired = 0;
     m_tiredMax = boss.tiredMax;
@@ -171,6 +195,8 @@ void Enemy::loadForBattle(const QString &assetsRootPath, const GameState &state,
     m_spareDialog = boss.spareDialog;
     m_accentColor = boss.accentColor;
     m_portraitFile = boss.portraitFile;
+    m_encounterLine = boss.encounterLine;
+    m_approachLine = boss.approachLine;
     m_visualVariant = boss.visualVariant;
 
     const QString spritePath = QDir(assetsRootPath).filePath(QStringLiteral("battle/%1").arg(boss.battleSpriteFile));
@@ -196,6 +222,10 @@ QString Enemy::name() const { return m_name; }
 int Enemy::hp() const { return m_hp; }
 int Enemy::maxHp() const { return m_maxHp; }
 int Enemy::damage() const { return m_damage; }
+int Enemy::defense() const { return m_defense; }
+QString Enemy::rankName() const { return m_rankName; }
+QString Enemy::encounterLine() const { return m_encounterLine; }
+QString Enemy::approachLine() const { return m_approachLine; }
 double Enemy::projectileSpeed() const { return m_projectileSpeed; }
 int Enemy::tired() const { return m_tired; }
 int Enemy::tiredMax() const { return m_tiredMax; }
@@ -216,6 +246,10 @@ QPixmap Enemy::angrySprite() const { return m_angrySprite; }
 QPixmap Enemy::hurtSprite() const { return m_hurtSprite; }
 bool Enemy::isDefeated() const { return m_hp <= 0; }
 bool Enemy::canSpare() const { return m_tired >= m_tiredMax; }
+int Enemy::phaseForCurrentHealth() const
+{
+    return bossPhaseForHealth(m_phaseCount, m_hp, m_maxHp);
+}
 QString Enemy::killDialog() const { return m_killDialog; }
 QString Enemy::spareDialog() const { return m_spareDialog; }
 
@@ -226,18 +260,16 @@ QString Enemy::displayValue(int value) const
 
 int Enemy::receiveFightDamage(double timing01, int playerStrength, QString *message)
 {
-    const double distance = std::abs(timing01 - 0.5);
-    const bool perfect = distance <= 0.025;
-    const bool good = distance <= 0.08;
-    const int damage = perfect
-        ? 30 + qMax(1, playerStrength) * 7
-        : (good ? 18 + qMax(1, playerStrength) * 5 : 0);
+    const DamageResult result = DamageSystem::playerStrike(timing01, playerStrength, m_maxHp, m_defense);
+    const int damage = result.finalDamage;
     m_hp = qMax(0, m_hp - damage);
     if (message) {
-        *message = perfect
-            ? QStringLiteral("Perfect strike! %1 takes %2 damage.").arg(m_name).arg(damage)
-            : (good
-               ? QStringLiteral("Good strike! %1 takes %2 damage.").arg(m_name).arg(damage)
+        *message = result.grade == StrikeGrade::Perfect
+            ? QStringLiteral("Perfect strike! %1 takes %2 damage (%3 blocked by DEF).")
+                  .arg(m_name).arg(damage).arg(result.absorbedDamage)
+            : (result.grade == StrikeGrade::Good
+               ? QStringLiteral("Good strike! %1 takes %2 damage (%3 blocked by DEF).")
+                     .arg(m_name).arg(damage).arg(result.absorbedDamage)
                : QStringLiteral("Miss! The marker was outside the lit target; %1 takes no damage.").arg(m_name));
     }
     return damage;
@@ -282,11 +314,21 @@ QString Enemy::useItem(const QString &itemName, GameState &state)
 
     if (QString::compare(itemName, QStringLiteral("Khukuri"), Qt::CaseInsensitive) == 0) {
         if (state.removeItem(QStringLiteral("Khukuri"))) {
-            const int damage = 35 + state.playerStrength() * 4;
-            m_hp = qMax(0, m_hp - damage);
-            return QStringLiteral("You use the Khukuri carefully. %1 takes %2 damage.").arg(m_name).arg(damage);
+            const DamageResult result = DamageSystem::itemStrike(35 + state.playerStrength() * 4,
+                                                                  m_maxHp, m_defense);
+            m_hp = qMax(0, m_hp - result.finalDamage);
+            return QStringLiteral("You use the Khukuri carefully. %1 takes %2 damage (%3 blocked by DEF).")
+                .arg(m_name).arg(result.finalDamage).arg(result.absorbedDamage);
         }
         return QStringLiteral("No Khukuri left.");
+    }
+
+    if (QString::compare(itemName, QStringLiteral("Forest Herb"), Qt::CaseInsensitive) == 0) {
+        if (state.removeItem(QStringLiteral("Forest Herb"))) {
+            state.healPlayer(12);
+            return QStringLiteral("You chew the forest herb. HP restored by 12.");
+        }
+        return QStringLiteral("No Forest Herb left.");
     }
 
     return QStringLiteral("That item cannot be used here.");

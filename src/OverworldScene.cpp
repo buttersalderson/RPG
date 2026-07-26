@@ -15,7 +15,6 @@
 
 #include "OverworldScene.h"
 #include "BossCatalog.h"
-#include "DisasterSystem.h"
 #include "GameState.h"
 
 #include <QDebug>
@@ -120,25 +119,177 @@ bool placementShouldBlock(const QString &key)
            key.contains(QStringLiteral("lodge")) || key.contains(QStringLiteral("granary")) ||
            key.contains(QStringLiteral("temple")) || key.contains(QStringLiteral("shrine")) ||
            key.contains(QStringLiteral("tree")) || key.contains(QStringLiteral("rock_large")) ||
-           key.contains(QStringLiteral("rock_small")) || key.contains(QStringLiteral("haystack")) ||
+           key.contains(QStringLiteral("haystack")) ||
            key.contains(QStringLiteral("signpost")) || key.contains(QStringLiteral("prayer_flag_pole")) ||
            key.contains(QStringLiteral("ore_rock")) || key.contains(QStringLiteral("cave")) ||
            key.contains(QStringLiteral("well")) || key.contains(QStringLiteral("fountain")) ||
-           key.contains(QStringLiteral("stupa"));
+           key.contains(QStringLiteral("stupa")) || key.contains(QStringLiteral("bush_"));
 }
 
-bool placementIsStructural(const QString &key)
+quint32 terrainDecorationHash(int x, int y, int area, int salt)
 {
-    // Every visible landmark footprint is authoritative.  A route validator
-    // must never make a still-visible cave, tree, or building pass-through.
-    return placementShouldBlock(key);
+    quint32 value = static_cast<quint32>(x * 0x45d9f3b)
+                    ^ static_cast<quint32>(y * 0x119de1f3)
+                    ^ static_cast<quint32>(area * 0x27d4eb2d)
+                    ^ static_cast<quint32>(salt * 0x165667b1);
+    value ^= value >> 16;
+    value *= 0x7feb352d;
+    value ^= value >> 15;
+    return value;
+}
+
+QString biomeDecorationKey(int area, int tileId, int roll, int cluster, int x, int y)
+{
+    if (area == 1) {
+        if ((tileId == TileMap::GrassTile || tileId == TileMap::FlowerGrassTile)
+            && roll < 14) {
+            return QStringLiteral("flower_patch");
+        }
+        if (tileId == TileMap::GrassTile && roll >= 14 && roll < 22) {
+            return roll % 2 == 0 ? QStringLiteral("bush_flowers")
+                                 : QStringLiteral("bush_berries");
+        }
+    } else if (area == 2) {
+        if (tileId == TileMap::SnowTile || tileId == TileMap::IceTile) {
+            if (cluster < 35 && roll < 8) return QStringLiteral("rock_large");
+            if (roll < 38) return QStringLiteral("rock_small");
+            if (tileId == TileMap::SnowTile && roll < 48) return QStringLiteral("pine_tree_3");
+        } else {
+            if (cluster < 45 && roll < 10) return QStringLiteral("rock_large");
+            if (roll < 42) return QStringLiteral("rock_small");
+            if (cluster < 48 && roll < 58) return QStringLiteral("pine_tree_1");
+            if ((tileId == TileMap::GrassTile || tileId == TileMap::FlowerGrassTile)
+                && roll < 76) {
+                return QStringLiteral("bush_berries");
+            }
+        }
+    } else if (area == 3) {
+        if (cluster < 66 && roll < 52) {
+            return QStringLiteral("pine_tree_%1").arg(1 + (roll + x + y) % 3);
+        }
+        if (cluster < 72 && roll >= 52 && roll < 88) {
+            return roll % 2 == 0 ? QStringLiteral("bush_flowers")
+                                 : QStringLiteral("bush_berries");
+        }
+        if (cluster >= 72 && roll < 32) return QStringLiteral("flower_patch");
+    } else if (area == 4) {
+        if (tileId == TileMap::SnowTile && cluster < 40 && roll < 9) {
+            return QStringLiteral("pine_tree_3");
+        }
+        if (cluster < 35 && roll < 10) return QStringLiteral("rock_large");
+        if (roll < 48) return QStringLiteral("rock_small");
+    } else {
+        if (cluster < 20 && roll < 8) return QStringLiteral("rock_large");
+        if (roll < 35) return QStringLiteral("rock_small");
+        if (tileId == TileMap::DarkGroundTile && cluster < 35 && roll < 46) {
+            return QStringLiteral("pine_tree_2");
+        }
+        if (tileId == TileMap::CaveFloorTile && roll < 56) {
+            return QStringLiteral("bush_flowers");
+        }
+    }
+    return QString();
+}
+
+QString dungeonWardenNameForArea(int area)
+{
+    const QStringList names{QStringLiteral("Landslide Golem"), QStringLiteral("Cave Imp Matriarch"),
+                            QStringLiteral("Shadow Crow Alpha"), QStringLiteral("Ice Wraith Keeper")};
+    return names.at(qBound(1, area, 4) - 1);
+}
+
+QString dungeonWardenPortraitForArea(int area)
+{
+    const QStringList portraits{QStringLiteral("landslide_rock_beast.png"), QStringLiteral("cave_imp.png"),
+                                QStringLiteral("shadow_crow_spirit.png"), QStringLiteral("ice_wraith.png")};
+    return portraits.at(qBound(1, area, 4) - 1);
+}
+
+QStringList dungeonPreludeForArea(int area)
+{
+    switch (qBound(1, area, 4)) {
+    case 1:
+        return {
+            QStringLiteral("The switch wakes stones taken from an old relief tunnel after the first great landslide."),
+            QStringLiteral("Villagers sealed emergency grain behind them, then never returned for the golem that kept watch."),
+            QStringLiteral("The Landslide Golem rises, still obeying an order whose owners have forgotten it.")
+        };
+    case 2:
+        return {
+            QStringLiteral("Blue fire runs along the gate, revealing generations of claw marks around a protected hearth."),
+            QStringLiteral("The Cave Imp Matriarch sheltered young spirits here while miners stripped the cavern of warm crystal."),
+            QStringLiteral("She assumes every opened door means someone has come to take the last ember.")
+        };
+    case 3:
+        return {
+            QStringLiteral("Black feathers spill from shelves where travelers once stored written memories before crossing the forest."),
+            QStringLiteral("The Shadow Crow Alpha guarded those stories until fear taught it to collect memories as trophies."),
+            QStringLiteral("It unfolds its wings over the archive, unwilling to lose one more name.")
+        };
+    default:
+        return {
+            QStringLiteral("The frozen gate remembers a pilgrim guide who held it open during a storm and never reached shelter."),
+            QStringLiteral("Cold gathered around that final act of duty until it became the Ice Wraith Keeper."),
+            QStringLiteral("The keeper raises its hands, demanding proof that you will not abandon whoever follows behind.")
+        };
+    }
+}
+
+QStringList dungeonEpilogueForArea(int area, bool spared)
+{
+    if (spared) {
+        switch (qBound(1, area, 4)) {
+        case 1:
+            return {
+                QStringLiteral("The golem recognizes the village seal on your offering and finally lowers its stone fists."),
+                QStringLiteral("It opens the relief cache, then begins clearing the tunnel it guarded for generations.")
+            };
+        case 2:
+            return {
+                QStringLiteral("The matriarch accepts that you came for passage rather than plunder."),
+                QStringLiteral("She shares one ember from the protected hearth and opens the cache herself.")
+            };
+        case 3:
+            return {
+                QStringLiteral("You return the archive's oldest feather, and the crow releases the memories trapped beneath its wings."),
+                QStringLiteral("Every written name remains intact when the cache opens.")
+            };
+        default:
+            return {
+                QStringLiteral("You promise to hold the gate for the next pilgrim, and the keeper's frozen hands begin to thaw."),
+                QStringLiteral("The old guide bows once before opening the cache and fading into warm breath.")
+            };
+        }
+    }
+
+    switch (qBound(1, area, 4)) {
+    case 1:
+        return {
+            QStringLiteral("The golem collapses into the same stones that once blocked the relief tunnel."),
+            QStringLiteral("The cache opens, but nobody remains to remember why it was guarded.")
+        };
+    case 2:
+        return {
+            QStringLiteral("The matriarch's blue flame goes dark, leaving the protected hearth colder than the surrounding cave."),
+            QStringLiteral("The cache is yours; the smaller claw marks lead deeper underground.")
+        };
+    case 3:
+        return {
+            QStringLiteral("The alpha falls across the archive, and loose memories escape like startled birds."),
+            QStringLiteral("The cache opens while several written names fade from the shelves.")
+        };
+    default:
+        return {
+            QStringLiteral("The keeper shatters, and the frozen gate swings open without resistance."),
+            QStringLiteral("The cache survives, but the next pilgrim will cross this chamber alone.")
+        };
+    }
 }
 
 } // namespace
 
-OverworldScene::OverworldScene(GameState &state, DisasterSystem &disasterSystem)
+OverworldScene::OverworldScene(GameState &state)
     : m_state(state),
-    m_disasterSystem(disasterSystem),
       m_loadedAreaNumber(0),
       m_loadedBossNumber(0),
     m_bellCooldownMs(0),
@@ -147,6 +298,7 @@ OverworldScene::OverworldScene(GameState &state, DisasterSystem &disasterSystem)
     m_insideTemple(false),
     m_insideDungeon(false),
     m_insideBossSanctum(false),
+    m_bossChallengeDelivered(false),
     m_dungeonSwitchActive(false),
     m_sanctumAnimationMs(0),
     m_townBannerMs(0)
@@ -187,9 +339,13 @@ void OverworldScene::load(const QString &assetsRootPath)
 void OverworldScene::loadWorldSprite(const QString &key, const QString &relativePath)
 {
     const QString path = QDir(m_assetsRootPath).filePath(relativePath);
+    if (m_worldSpriteSources.value(key) == path && !m_worldSprites.value(key).isNull()) {
+        return;
+    }
     QPixmap sprite = trimTransparentBorder(removeWhiteBackgroundIfNeeded(QPixmap(path)));
     if (!sprite.isNull()) {
         m_worldSprites.insert(key, sprite);
+        m_worldSpriteSources.insert(key, path);
         qDebug() << "World sprite loaded and cleaned:" << key << path;
     } else {
         qWarning() << "World sprite missing:" << key << path;
@@ -198,27 +354,34 @@ void OverworldScene::loadWorldSprite(const QString &key, const QString &relative
 
 void OverworldScene::reloadAreaFromState()
 {
-    // A map reload invalidates disaster marker positions and flood snapshots.
-    // Cancel the transient challenge first so it cannot continue on a new map
-    // with an unreachable objective.
-    if (m_disasterSystem.isActive()) m_disasterSystem.reset(m_state, m_tileMap);
     m_loadedAreaNumber = m_state.currentAreaNumber();
     m_loadedBossNumber = m_state.bossNumber();
     m_tileMap.setAreaMap(m_loadedAreaNumber, m_state.bossNumber());
-    m_worldSprites.remove(QStringLiteral("sanctum_guardian"));
     loadWorldSprite(QStringLiteral("sanctum_guardian"),
                     QStringLiteral("characters/%1").arg(bossDefinitionForNumber(m_state.bossNumber()).mapSpriteFile));
     rebuildNpcs();
+    m_areaPlacements = buildPlacementsForArea();
     applyDecorationCollision();
     rebuildAmbientLife();
     m_player.setCustomization(m_state.avatarIndex(), m_state.skinToneIndex(), m_state.outfitColorIndex(), m_state.hairStyleIndex());
     m_player.resetToSpawn(m_tileMap);
+    if (qEnvironmentVariableIsSet("GAULEY_CAPTURE_PATH")) {
+        const QStringList captureTile = qEnvironmentVariable("GAULEY_CAPTURE_PLAYER_TILE").split(QLatin1Char(','));
+        bool xOk = false;
+        bool yOk = false;
+        const int x = captureTile.value(0).toInt(&xOk);
+        const int y = captureTile.value(1).toInt(&yOk);
+        if (xOk && yOk && !m_tileMap.isBlockedAtTile(QPoint(x, y))) {
+            m_player.setPositionFromTile(x, y);
+        }
+    }
     m_pendingDialog   = DialogRequest{};
     m_pendingBattle   = BattleRequest{};
     m_bellCooldownMs  = 0;
     m_insideTemple    = false;
     m_insideDungeon   = false;
     m_insideBossSanctum = false;
+    m_bossChallengeDelivered = false;
     m_dungeonSwitchActive = false;
     m_sanctumAnimationMs = 0;
     m_currentTownName.clear();
@@ -235,10 +398,12 @@ void OverworldScene::notifyBossDefeated()
     // The guardian is encountered inside a sanctum rather than as an
     // overworld NPC. Return to the map after resolving the encounter.
     m_insideBossSanctum = false;
+    m_bossChallengeDelivered = false;
 
     // Show a brief reward dialog so the player knows the exit is now open.
     m_pendingDialog.valid        = true;
-    m_pendingDialog.speaker      = QStringLiteral("Victory");
+    m_pendingDialog.speaker      = QStringLiteral("Aftermath — %1").arg(defeatedBoss.displayName);
+    const QStringList epilogue = bossEpilogueForNumber(m_state.bossNumber(), guardianSpared);
     if (m_loadedAreaNumber == 5) {
         m_state.completeSpiritRun();
         const QStringList blessings{QStringLiteral("Blessing of Vigor"), QStringLiteral("Blessing of Precision"),
@@ -247,29 +412,29 @@ void OverworldScene::notifyBossDefeated()
         m_state.addPermanentBlessing(blessing);
         const QString cosmetic = QStringLiteral("Spirit Crown %1").arg(m_state.spiritRunsCompleted());
         if (!m_state.hasItem(cosmetic)) m_state.addItem(cosmetic);
-        m_pendingDialog.lines = QStringList{
-            QStringLiteral("Spirit Realm run %1 is complete.").arg(m_state.spiritRunsCompleted()),
-            QStringLiteral("Permanent reward: %1. Cosmetic: %2.").arg(blessing, cosmetic),
-            QStringLiteral("The rotating exit opens onto a harder run with a new modifier.")
-        };
+        m_pendingDialog.lines = epilogue;
+        m_pendingDialog.lines << QStringLiteral("Spirit Realm run %1 is complete.")
+                                     .arg(m_state.spiritRunsCompleted())
+                              << QStringLiteral("Permanent reward: %1. Cosmetic: %2.")
+                                     .arg(blessing, cosmetic)
+                              << QStringLiteral("The rotating exit opens onto a harder run with a new modifier.");
     } else if (m_loadedAreaNumber == 4) {
         QString ending;
         if (m_state.totalBossKills() == 0 && m_state.totalBossSpares() >= 4) ending = QStringLiteral("Mercy Ending");
         else if (m_state.totalBossKills() > m_state.totalBossSpares()) ending = QStringLiteral("Darkness Ending");
         else ending = QStringLiteral("Balanced Ending");
         m_state.setEndingType(ending);
-        m_pendingDialog.lines = QStringList{
-            guardianSpared
-                ? QStringLiteral("Kiri lowers the storm. Four restored vows sound together, and the cracked Memory Bell becomes whole.")
-                : QStringLiteral("Kiri falls. Four restored vows ring through a Memory Bell that will always carry one final fracture."),
-            QStringLiteral("%1 unlocked.").arg(ending),
-            ending == QStringLiteral("Mercy Ending")
-                ? QStringLiteral("The guardians reveal the truth: the Long Monsoon was the Spirit Realm testing whether people still honored mutual care. They return as allies.")
-                : (ending == QStringLiteral("Darkness Ending")
-                       ? QStringLiteral("The road opens beneath a red sky. The villages are safe, but the surviving spirits enter the Spirit Realm expecting conquest.")
-                       : QStringLiteral("Mercy and force remain in uneasy balance. The villages rebuild while the surviving guardians watch your next choice.")),
-            QStringLiteral("New Game+ is now available from the main menu. The Spirit Realm continues beyond the exit.")
-        };
+        m_pendingDialog.lines = epilogue;
+        m_pendingDialog.lines << (guardianSpared
+                                      ? QStringLiteral("Four restored vows sound together, and the cracked Memory Bell becomes whole.")
+                                      : QStringLiteral("Four restored vows ring through a Memory Bell that will always carry one final fracture."))
+                              << QStringLiteral("%1 unlocked.").arg(ending)
+                              << (ending == QStringLiteral("Mercy Ending")
+                                      ? QStringLiteral("The guardians reveal the truth: the Long Monsoon tested whether people still honored mutual care. They return as allies.")
+                                      : (ending == QStringLiteral("Darkness Ending")
+                                             ? QStringLiteral("The road opens beneath a red sky. The villages are safe, but the surviving spirits expect conquest.")
+                                             : QStringLiteral("Mercy and force remain in uneasy balance while the surviving guardians watch your next choice.")))
+                              << QStringLiteral("New Game+ is now available. The Spirit Realm continues beyond the exit.");
     } else {
         const QStringList sparedRevelations{
             QStringLiteral("Bhulu removes the smiling mask: the trickster guarded the first bell-note so the forgotten vow could not be erased."),
@@ -282,14 +447,14 @@ void OverworldScene::notifyBossDefeated()
             QStringLiteral("Lemlema's unfinished song escapes from the fallen beads; its final words name the Spirit Realm.")
         };
         const int chapter = qBound(0, m_loadedAreaNumber - 1, 2);
-        m_pendingDialog.lines = QStringList{
-            guardianSpared ? sparedRevelations.at(chapter) : forceRevelations.at(chapter),
-            QStringLiteral("Chapter %1 complete: the restored vow joins the Memory Bell. The mountain trail ahead is open.")
-                .arg(m_loadedAreaNumber),
-            QStringLiteral("Your choice will change what the next village believes about you.")
-        };
+        m_pendingDialog.lines = epilogue;
+        m_pendingDialog.lines << (guardianSpared ? sparedRevelations.at(chapter)
+                                                 : forceRevelations.at(chapter))
+                              << QStringLiteral("Chapter %1 complete: the restored vow joins the Memory Bell. The mountain trail ahead is open.")
+                                     .arg(m_loadedAreaNumber)
+                              << QStringLiteral("Your choice will change what the next village believes about you.");
     }
-    m_pendingDialog.portraitFile = QStringLiteral("dorje.png");
+    m_pendingDialog.portraitFile = defeatedBoss.portraitFile;
 }
 
 void OverworldScene::update(int deltaMs, const QSize &viewportSize, bool inputAllowed)
@@ -310,25 +475,24 @@ void OverworldScene::update(int deltaMs, const QSize &viewportSize, bool inputAl
     // never phase-lock into a repeating pattern.
     m_cloudScrollPx = (m_cloudScrollPx + qMax(1, deltaMs / 55)) % 9000;
 
-    m_disasterSystem.maybeStartForBoss(m_state, m_tileMap);
-    double speedMultiplier = inputAllowed ? m_disasterSystem.movementMultiplier() : 0.0;
+    double speedMultiplier = inputAllowed ? 1.0 : 0.0;
     if (m_state.equippedRelic() == QStringLiteral("Snowstep Boots")
         || m_state.equippedRelic() == QStringLiteral("Snow Pilgrim Coat")) speedMultiplier *= 1.18;
     if (m_loadedAreaNumber == 5 && m_state.spiritRealmModifier() == QStringLiteral("Monsoon Rush")) speedMultiplier *= 1.22;
-    QVector<QRectF> villagerBlockers;
+    QVector<QRectF> actorBlockers;
     if (inputAllowed) {
         for (NPC &npc : m_npcs) {
             npc.update(deltaMs, m_tileMap, m_player.center());
             if (npc.role() != NPC::Role::Boss && npc.role() != NPC::Role::Shrine) {
-                villagerBlockers << npc.collisionRect();
+                actorBlockers << npc.collisionRect();
             }
         }
         for (AmbientAnimal &animal : m_animals) {
             animal.update(deltaMs, m_tileMap, m_player.center());
+            if (animal.isGrounded()) actorBlockers << animal.collisionRect();
         }
     }
-    m_player.update(deltaMs, m_tileMap, viewportSize, speedMultiplier, villagerBlockers);
-    m_disasterSystem.update(deltaMs, m_state, m_tileMap, m_player.center(), m_player.collisionRect());
+    m_player.update(deltaMs, m_tileMap, viewportSize, speedMultiplier, actorBlockers);
     updateTownPresence(deltaMs);
 
     checkExitTile();
@@ -365,13 +529,57 @@ void OverworldScene::draw(QPainter &painter, const QSize &viewportSize) const
     drawClouds(painter, viewportSize);
     m_tileMap.draw(painter, m_player.cameraOffset(), viewportSize, m_state);
 
-    drawDecorations(painter, false);
-    struct ActorDrawEntry { double feetY; int kind; int index; };
+    if (m_loadedAreaNumber == 5) {
+        // A moving veil and sparse spirit motes distinguish the realm from
+        // ordinary caves while preserving the readability of its paths.
+        painter.save();
+        QLinearGradient veil(0, 0, viewportSize.width(), viewportSize.height());
+        veil.setColorAt(0.0, QColor(66, 34, 130, 28));
+        veil.setColorAt(0.48, QColor(38, 145, 170, 12));
+        veil.setColorAt(1.0, QColor(123, 45, 150, 34));
+        painter.fillRect(QRect(QPoint(0, 0), viewportSize), veil);
+        painter.setPen(Qt::NoPen);
+        for (int i = 0; i < 26; ++i) {
+            const int x = (i * 113 + m_cloudScrollPx / 5) % (viewportSize.width() + 36) - 18;
+            const int y = (i * 59 + (i % 4) * 31) % viewportSize.height();
+            const QColor mote = i % 3 == 0 ? QColor(168, 112, 255, 112)
+                               : (i % 3 == 1 ? QColor(105, 232, 242, 102)
+                                             : QColor(246, 205, 104, 86));
+            painter.setBrush(mote);
+            painter.drawEllipse(QPoint(x, y), 1 + i % 3, 1 + i % 3);
+        }
+        painter.restore();
+    }
+
+    // Grounded actors and scenery share one feet/base depth list. Previously
+    // decorations were layered only against the player, so an animal stopped
+    // beside a tree or house could still be painted over its canopy and look
+    // as if it were walking across the asset.
+    struct ActorDrawEntry { double feetY; int kind; int index; QRect decorationTarget; };
     QVector<ActorDrawEntry> actors;
-    actors.reserve(m_npcs.size() + m_animals.size() + 1);
-    actors << ActorDrawEntry{m_player.collisionRect().bottom(), 0, -1};
-    for (int i = 0; i < m_npcs.size(); ++i) actors << ActorDrawEntry{m_npcs.at(i).feetY(), 1, i};
-    for (int i = 0; i < m_animals.size(); ++i) actors << ActorDrawEntry{m_animals.at(i).feetY(), 2, i};
+    const QVector<SpritePlacement> placements = placementsForArea();
+    actors.reserve(m_npcs.size() + m_animals.size() + placements.size() + 1);
+    actors << ActorDrawEntry{m_player.collisionRect().bottom(), 0, -1, QRect()};
+    for (int i = 0; i < m_npcs.size(); ++i) {
+        actors << ActorDrawEntry{m_npcs.at(i).feetY(), 1, i, QRect()};
+    }
+    for (int i = 0; i < m_animals.size(); ++i) {
+        const AmbientAnimal &animal = m_animals.at(i);
+        // Birds are airborne ambience and intentionally pass over ground
+        // scenery; all grounded species use their physical feet depth.
+        const double depth = animal.isGrounded() ? animal.feetY() : animal.center().y() + 10000.0;
+        actors << ActorDrawEntry{depth, 2, i, QRect()};
+    }
+    const int cameraX = static_cast<int>(qRound(m_player.cameraOffset().x()));
+    const int cameraY = static_cast<int>(qRound(m_player.cameraOffset().y()));
+    for (int i = 0; i < placements.size(); ++i) {
+        const SpritePlacement &sp = placements.at(i);
+        const QPixmap sprite = m_worldSprites.value(sp.key);
+        if (sprite.isNull()) continue;
+        const QRect worldTarget = placementWorldTarget(sp);
+        actors << ActorDrawEntry{static_cast<double>(worldTarget.bottom()), 3, i,
+                                 worldTarget.translated(-cameraX, -cameraY)};
+    }
     std::sort(actors.begin(), actors.end(), [](const ActorDrawEntry &a, const ActorDrawEntry &b) {
         if (!qFuzzyCompare(a.feetY + 1.0, b.feetY + 1.0)) return a.feetY < b.feetY;
         if (a.kind != b.kind) return a.kind < b.kind;
@@ -380,14 +588,19 @@ void OverworldScene::draw(QPainter &painter, const QSize &viewportSize) const
     for (const ActorDrawEntry &entry : actors) {
         if (entry.kind == 0) m_player.draw(painter, m_player.cameraOffset(), viewportSize);
         else if (entry.kind == 1) m_npcs.at(entry.index).draw(painter, m_player.cameraOffset());
-        else m_animals.at(entry.index).draw(painter, m_player.cameraOffset());
+        else if (entry.kind == 2) m_animals.at(entry.index).draw(painter, m_player.cameraOffset());
+        else {
+            painter.save();
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            painter.drawPixmap(entry.decorationTarget,
+                               m_worldSprites.value(placements.at(entry.index).key));
+            painter.restore();
+        }
     }
-    drawDecorations(painter, true);
     // Quest objectives intentionally render above tall scenery so a stupa,
     // cave, or tree can never hide the objective marker.
     drawQuestObjects(painter);
 
-    m_disasterSystem.drawWorldEffects(painter, m_player.cameraOffset(), viewportSize);
     drawKarmaTint(painter, viewportSize);
     drawHud(painter, viewportSize);
     drawInteractionBubble(painter, viewportSize);
@@ -414,9 +627,11 @@ void OverworldScene::keyPress(int key)
             m_dungeonSwitchActive = true;
             m_bellSoundRequested = true;
             m_pendingDialog.valid = true;
-            m_pendingDialog.speaker = QStringLiteral("Dungeon Switch");
-            m_pendingDialog.lines = QStringList{QStringLiteral("The obvious stone switch locks into place. The miniboss gate opens.")};
-            m_pendingDialog.portraitFile = QStringLiteral("young_monk.png");
+            m_pendingDialog.speaker = dungeonWardenNameForArea(m_loadedAreaNumber);
+            m_pendingDialog.lines = dungeonPreludeForArea(m_loadedAreaNumber);
+            m_pendingDialog.lines.prepend(QStringLiteral("The stone switch locks into place. The sealed gate opens, and an old story wakes with it."));
+            m_pendingDialog.lines << QStringLiteral("Press Z again when you are ready to enter the warden's chamber.");
+            m_pendingDialog.portraitFile = dungeonWardenPortraitForArea(m_loadedAreaNumber);
         } else {
             m_pendingBattle.valid = true;
             m_pendingBattle.scriptedBossBattle = false;
@@ -445,24 +660,26 @@ void OverworldScene::resetPlayerToCurrentAreaStart()
     m_insideTemple = false;
     m_insideDungeon = false;
     m_insideBossSanctum = false;
+    m_bossChallengeDelivered = false;
     m_dungeonSwitchActive = false;
     m_player.resetToSpawn(m_tileMap);
 }
 
 void OverworldScene::resetTransientState()
 {
-    m_disasterSystem.reset(m_state, m_tileMap);
     m_pendingDialog = DialogRequest{};
     m_pendingBattle = BattleRequest{};
     m_pendingMapTravel = MapTravelRequest{};
     m_insideTemple = false;
     m_insideDungeon = false;
     m_insideBossSanctum = false;
+    m_bossChallengeDelivered = false;
     m_dungeonSwitchActive = false;
     m_player.clearInput();
 }
 
-void OverworldScene::resumeAfterBattle(bool scriptedBossDefeated, bool dungeonMinibossDefeated)
+void OverworldScene::resumeAfterBattle(bool scriptedBossDefeated, bool dungeonMinibossDefeated,
+                                       bool battleSpared)
 {
     // Keep the loaded scene and exact player/camera position from before the
     // battle. Only clear held movement and remove a boss after a real victory.
@@ -472,7 +689,7 @@ void OverworldScene::resumeAfterBattle(bool scriptedBossDefeated, bool dungeonMi
         notifyBossDefeated();
     }
     if (dungeonMinibossDefeated) {
-        rewardDungeonClear();
+        rewardDungeonClear(battleSpared);
     }
 }
 
@@ -539,6 +756,7 @@ void OverworldScene::leaveDungeon()
 void OverworldScene::leaveBossSanctum()
 {
     m_insideBossSanctum = false;
+    m_bossChallengeDelivered = false;
     m_player.clearInput();
 }
 
@@ -554,7 +772,9 @@ QString OverworldScene::interactionText() const
     if (m_insideBossSanctum) {
         const BossDefinition boss = bossDefinitionForNumber(m_state.bossNumber());
         return bossPreparationReady()
-            ? QStringLiteral("Z: confront %1").arg(boss.displayName)
+            ? (m_bossChallengeDelivered
+                   ? QStringLiteral("Z: cross the seal and confront %1").arg(boss.displayName)
+                   : QStringLiteral("Z: answer %1's challenge").arg(boss.displayName))
             : QStringLiteral("Z: inspect the guardian seal");
     }
     if (nearGaneshTempleEntrance()) {
@@ -743,6 +963,7 @@ void OverworldScene::rebuildNpcs()
             if (npc.name() == QStringLiteral("Pilgrim Tashi")) npc.setRoutine({QPoint(14, 24), QPoint(20, 24), QPoint(21, 18), QPoint(20, 24)}, NPC::Activity::Carry, 18.0);
             else if (npc.name() == QStringLiteral("Caretaker Dolma")) npc.setRoutine({QPoint(24, 14), QPoint(20, 14), QPoint(20, 10), QPoint(24, 10)}, NPC::Activity::Pray, 17.0);
         }
+
         npc.load(m_assetsRootPath);
     }
 
@@ -762,6 +983,7 @@ void OverworldScene::rebuildAmbientLife()
         m_animals << AmbientAnimal(Kind::Goat, QPoint(14, 18), {QPoint(14, 18), QPoint(18, 18), QPoint(18, 20), QPoint(14, 20)})
                   << AmbientAnimal(Kind::Goat, QPoint(5, 22), {QPoint(5, 22), QPoint(9, 22), QPoint(9, 20), QPoint(5, 20)})
                   << AmbientAnimal(Kind::Horse, QPoint(23, 13), {QPoint(23, 13), QPoint(26, 13), QPoint(26, 17), QPoint(23, 17)})
+                  << AmbientAnimal(Kind::Yak, QPoint(32, 9), {QPoint(32, 9), QPoint(35, 9), QPoint(35, 11), QPoint(32, 11)})
                   << AmbientAnimal(Kind::Dog, QPoint(10, 20), {QPoint(10, 20), QPoint(13, 20), QPoint(13, 17), QPoint(10, 17)});
     } else if (m_loadedAreaNumber == 3) {
         m_animals << AmbientAnimal(Kind::Bird, QPoint(17, 10), {QPoint(17, 10), QPoint(20, 8), QPoint(23, 12)})
@@ -811,9 +1033,15 @@ void OverworldScene::updateTownPresence(int deltaMs)
 
 QPoint OverworldScene::bossSanctumEntranceTile() const
 {
-    if (m_loadedAreaNumber == 1) return QPoint(31, 20);
+    if (m_loadedAreaNumber == 1) {
+        return placementFrontApproachTile({QStringLiteral("cave"), QPoint(29, 17),
+                                           QSize(4, 3), QPoint(-10, -52)});
+    }
     if (m_loadedAreaNumber == 2) return QPoint(28, 7);
-    if (m_loadedAreaNumber == 3) return QPoint(36, 17);
+    if (m_loadedAreaNumber == 3) {
+        return placementFrontApproachTile({QStringLiteral("cave"), QPoint(34, 14),
+                                           QSize(4, 3), QPoint(-10, -52)});
+    }
     if (m_loadedAreaNumber == 4) return QPoint(18, 9);
 
     // The procedural realm guarantees a three-tile-wide horizontal road. Move
@@ -821,6 +1049,13 @@ QPoint OverworldScene::bossSanctumEntranceTile() const
     const int slot = qMax(0, m_state.bossNumber() - 13) % 4;
     return QPoint(qMin(m_tileMap.mapWidth() - 6, 19 + slot * 4),
                   m_tileMap.mapHeight() / 2);
+}
+
+QPoint OverworldScene::ganeshTempleEntranceTile() const
+{
+    // This is the single walkable doorstep immediately below the temple
+    // doorway, not the building footprint itself.
+    return QPoint(16, 8);
 }
 
 QString OverworldScene::bossSanctumName() const
@@ -889,7 +1124,12 @@ int OverworldScene::nearestAnimalIndex(double rangePixels) const
 //   signpost   2x2  → (  0, -24)   haystack    3x2 → ( -4,  -24)
 //   ore_rock   3x2  → ( -4, -20)
 // ---------------------------------------------------------------------------
-QVector<OverworldScene::SpritePlacement> OverworldScene::placementsForArea() const
+const QVector<OverworldScene::SpritePlacement> &OverworldScene::placementsForArea() const
+{
+    return m_areaPlacements;
+}
+
+QVector<OverworldScene::SpritePlacement> OverworldScene::buildPlacementsForArea() const
 {
     QVector<SpritePlacement> p;
 
@@ -988,14 +1228,144 @@ QVector<OverworldScene::SpritePlacement> OverworldScene::placementsForArea() con
     } else {
         // Beyond — mystery, minimal dressing
         p << SpritePlacement{QStringLiteral("pagoda_temple"),    QPoint( 7,  6), QSize(6, 6), QPoint(-24, -128)}
-          << SpritePlacement{QStringLiteral("stupa"),            QPoint(20, 10), QSize(3, 4), QPoint( -8,  -70)}
-          << SpritePlacement{QStringLiteral("rock_large"),       QPoint(18,  9), QSize(3, 2), QPoint( -4,  -28)}
-          << SpritePlacement{QStringLiteral("cave"),             bossSanctumEntranceTile() - QPoint(2, 3), QSize(4, 3), QPoint(-10,  -52)}
+          << SpritePlacement{QStringLiteral("small_shrine"),     QPoint(30,  7), QSize(3, 3), QPoint( -8,  -56)}
+          << SpritePlacement{QStringLiteral("stupa"),            QPoint(16,  7), QSize(3, 4), QPoint( -8,  -70)}
+          << SpritePlacement{QStringLiteral("stupa"),            QPoint(29, 20), QSize(3, 4), QPoint( -8,  -70)}
+          << SpritePlacement{QStringLiteral("prayer_flag_pole"), QPoint(13, 11), QSize(3, 4), QPoint(-12,  -80)}
+          << SpritePlacement{QStringLiteral("prayer_flag_pole"), QPoint(34, 19), QSize(3, 4), QPoint(-12,  -80)}
+          << SpritePlacement{QStringLiteral("rock_large"),       QPoint(22,  5), QSize(3, 2), QPoint( -4,  -28)}
+          << SpritePlacement{QStringLiteral("rock_large"),       QPoint(11, 20), QSize(3, 2), QPoint( -4,  -28)}
+          << SpritePlacement{QStringLiteral("cave"),             bossSanctumEntranceTile() - QPoint(1, 2), QSize(4, 3), QPoint(-10,  -52)}
           << SpritePlacement{QStringLiteral("pine_tree_2"),      QPoint( 2, 18), QSize(3, 4), QPoint( -8,  -76)}
-          << SpritePlacement{QStringLiteral("pine_tree_1"),      QPoint(33, 15), QSize(3, 4), QPoint( -8,  -76)};
+          << SpritePlacement{QStringLiteral("pine_tree_1"),      QPoint(33, 15), QSize(3, 4), QPoint( -8,  -76)}
+          << SpritePlacement{QStringLiteral("flower_patch"),     QPoint(15, 18), QSize(2, 2), QPoint(  0,  -10)}
+          << SpritePlacement{QStringLiteral("bush_flowers"),     QPoint(25,  7), QSize(2, 2), QPoint(  0,  -14)};
     }
 
+    appendBiomeDecorations(p);
     return p;
+}
+
+void OverworldScene::appendBiomeDecorations(QVector<SpritePlacement> &placements) const
+{
+    const auto isTravelSurface = [this](int tileId) {
+        if (tileId == TileMap::ExitTile) return true;
+        switch (m_loadedAreaNumber) {
+        case 1:
+            return tileId == TileMap::DirtTile || tileId == TileMap::StonePathTile
+                   || tileId == TileMap::TempleFloorTile;
+        case 2:
+            return tileId == TileMap::DirtTile || tileId == TileMap::StonePathTile;
+        case 3:
+            return tileId == TileMap::DirtTile || tileId == TileMap::StonePathTile
+                   || tileId == TileMap::CaveFloorTile;
+        case 4:
+            return tileId == TileMap::MountainPathTile || tileId == TileMap::StonePathTile
+                   || tileId == TileMap::TempleFloorTile;
+        case 5:
+        default:
+            return tileId == TileMap::StonePathTile;
+        }
+    };
+
+    const auto nearTravelSurface = [this, &isTravelSurface](const QPoint &tile, int radius) {
+        for (int dy = -radius; dy <= radius; ++dy) {
+            for (int dx = -radius; dx <= radius; ++dx) {
+                if (isTravelSurface(m_tileMap.tileAt(tile.x() + dx, tile.y() + dy))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    const auto nearReservedObject = [this, &placements](const QPoint &tile, bool blocking) {
+        const QPoint worldCenter(tile.x() * TileMap::TileSize + TileMap::TileSize / 2,
+                                 tile.y() * TileMap::TileSize + TileMap::TileSize / 2);
+        const int padding = blocking ? 42 : 12;
+        for (const SpritePlacement &placement : placements) {
+            if (placementWorldTarget(placement).adjusted(-padding, -padding, padding, padding)
+                    .contains(worldCenter)) {
+                return true;
+            }
+        }
+        for (const NPC &npc : m_npcs) {
+            const QPoint npcTile = npc.tilePosition();
+            if (qAbs(npcTile.x() - tile.x()) <= 2
+                && qAbs(npcTile.y() - tile.y()) <= 2) {
+                return true;
+            }
+        }
+        const QPoint spawn = m_tileMap.spawnTile();
+        const QPoint exit = m_tileMap.exitTile();
+        return (qAbs(spawn.x() - tile.x()) <= 3 && qAbs(spawn.y() - tile.y()) <= 3)
+               || (qAbs(exit.x() - tile.x()) <= 3 && qAbs(exit.y() - tile.y()) <= 3);
+    };
+
+    const auto makePlacement = [](const QString &key, const QPoint &tile) {
+        if (key.startsWith(QStringLiteral("pine_tree"))) {
+            return SpritePlacement{key, tile, QSize(3, 4), QPoint(-8, -76)};
+        }
+        if (key == QStringLiteral("rock_large")) {
+            return SpritePlacement{key, tile, QSize(3, 2), QPoint(-4, -28)};
+        }
+        if (key == QStringLiteral("rock_small")) {
+            return SpritePlacement{key, tile, QSize(2, 2), QPoint(0, -16)};
+        }
+        if (key.startsWith(QStringLiteral("bush_"))) {
+            return SpritePlacement{key, tile, QSize(2, 2), QPoint(0, -14)};
+        }
+        return SpritePlacement{key, tile, QSize(2, 2), QPoint(0, -10)};
+    };
+
+    for (int y = 2; y < m_tileMap.mapHeight() - 2; ++y) {
+        for (int x = 2; x < m_tileMap.mapWidth() - 2; ++x) {
+            const QPoint tile(x, y);
+            const int tileId = m_tileMap.tileAt(x, y);
+            if (m_tileMap.isBlockedTile(tileId) || isTravelSurface(tileId)) continue;
+
+            const int roll = static_cast<int>(terrainDecorationHash(
+                                                   x, y, m_loadedAreaNumber,
+                                                   m_state.bossNumber()) % 1000);
+            const int cluster = static_cast<int>(terrainDecorationHash(
+                                                      x / 4, y / 4,
+                                                      m_loadedAreaNumber, 83) % 100);
+            const QString key = biomeDecorationKey(m_loadedAreaNumber, tileId,
+                                                   roll, cluster, x, y);
+
+            if (key.isEmpty()) continue;
+            const bool blocking = placementShouldBlock(key);
+            if (blocking && nearTravelSurface(tile, 2)) continue;
+            if (nearReservedObject(tile, blocking)) continue;
+            placements.append(makePlacement(key, tile));
+        }
+    }
+}
+
+QRect OverworldScene::placementWorldTarget(const SpritePlacement &placement) const
+{
+    const QRect worldBox(placement.tile.x() * TileMap::TileSize + placement.pixelOffset.x(),
+                         placement.tile.y() * TileMap::TileSize + placement.pixelOffset.y(),
+                         placement.sizeTiles.width() * TileMap::TileSize,
+                         placement.sizeTiles.height() * TileMap::TileSize);
+    const QPixmap sprite = m_worldSprites.value(placement.key);
+    if (sprite.isNull()) return worldBox;
+
+    QSize drawSize = sprite.size();
+    drawSize.scale(worldBox.size(), Qt::KeepAspectRatio);
+    return QRect(worldBox.left() + (worldBox.width() - drawSize.width()) / 2,
+                 worldBox.bottom() - drawSize.height() + 1,
+                 drawSize.width(), drawSize.height());
+}
+
+QPoint OverworldScene::placementFrontApproachTile(const SpritePlacement &placement) const
+{
+    const QRect target = placementWorldTarget(placement);
+    const int centerTileX = qFloor(target.center().x() / static_cast<double>(TileMap::TileSize));
+    const int bottomTileY = qFloor(target.bottom() / static_cast<double>(TileMap::TileSize));
+    // Entrances face south: interaction happens on the first complete tile
+    // below the visible sprite, never inside its artwork.
+    return QPoint(centerTileX, bottomTileY + 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -1044,44 +1414,6 @@ void OverworldScene::drawClouds(QPainter &painter, const QSize &viewportSize) co
     painter.restore();
 }
 
-// ---------------------------------------------------------------------------
-// drawDecorations  (unchanged logic — just uses corrected placements above)
-// ---------------------------------------------------------------------------
-void OverworldScene::drawDecorations(QPainter &painter, bool foregroundLayer) const
-{
-    const QVector<SpritePlacement> placements = placementsForArea();
-    const double playerFeetY = m_player.collisionRect().bottom();
-    const int cameraX = static_cast<int>(qRound(m_player.cameraOffset().x()));
-    const int cameraY = static_cast<int>(qRound(m_player.cameraOffset().y()));
-
-    painter.save();
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-
-    for (const SpritePlacement &sp : placements) {
-        const QPixmap sprite = m_worldSprites.value(sp.key);
-        if (sprite.isNull()) continue;
-
-        const QRect box(sp.tile.x() * TileMap::TileSize - cameraX + sp.pixelOffset.x(),
-                        sp.tile.y() * TileMap::TileSize - cameraY + sp.pixelOffset.y(),
-                        sp.sizeTiles.width()  * TileMap::TileSize,
-                        sp.sizeTiles.height() * TileMap::TileSize);
-        QSize drawSize = sprite.size();
-        drawSize.scale(box.size(), Qt::KeepAspectRatio);
-        const QRect target(box.left() + (box.width()  - drawSize.width())  / 2,
-                           box.bottom() - drawSize.height() + 1,
-                           drawSize.width(),
-                           drawSize.height());
-
-        const double worldBottomY = target.bottom() + cameraY;
-        const bool isForeground = worldBottomY > playerFeetY + 5.0;
-        if (isForeground != foregroundLayer) continue;
-
-        painter.drawPixmap(target, sprite);
-    }
-
-    painter.restore();
-}
-
 void OverworldScene::applyDecorationCollision()
 {
     const QVector<SpritePlacement> placements = placementsForArea();
@@ -1092,32 +1424,55 @@ void OverworldScene::applyDecorationCollision()
     for (const SpritePlacement &sp : placements) {
         if (!placementShouldBlock(sp.key)) continue;
 
-        const QRect box(sp.tile.x() * TileMap::TileSize + sp.pixelOffset.x(),
-                        sp.tile.y() * TileMap::TileSize + sp.pixelOffset.y(),
-                        sp.sizeTiles.width()  * TileMap::TileSize,
-                        sp.sizeTiles.height() * TileMap::TileSize);
-        const int footprintTopPx = box.bottom() - qMax(TileMap::TileSize, box.height() / 3);
-        const int left   = qFloor((box.left()   + 8) / static_cast<double>(TileMap::TileSize));
-        const int right  = qFloor((box.right()  - 8) / static_cast<double>(TileMap::TileSize));
-        const int top    = qFloor(footprintTopPx       / static_cast<double>(TileMap::TileSize));
-        const int bottom = qFloor((box.bottom() - 3)  / static_cast<double>(TileMap::TileSize));
+        const QPixmap sprite = m_worldSprites.value(sp.key);
+        if (sprite.isNull()) continue;
+        const QRect worldTarget = placementWorldTarget(sp);
+        const bool isCave = sp.key == QStringLiteral("cave");
+        const int footprintHeight = isCave
+                                        ? worldTarget.height()
+                                        : qMax(TileMap::TileSize, worldTarget.height() / 4);
+        const QRect footprint(worldTarget.left(), worldTarget.bottom() - footprintHeight + 1,
+                              worldTarget.width(), footprintHeight);
+        const int left = qFloor(footprint.left() / static_cast<double>(TileMap::TileSize));
+        const int right = qFloor(footprint.right() / static_cast<double>(TileMap::TileSize));
+        const int top = qFloor(footprint.top() / static_cast<double>(TileMap::TileSize));
+        const int bottom = qFloor(footprint.bottom() / static_cast<double>(TileMap::TileSize));
+        const QImage image = sprite.toImage().convertToFormat(QImage::Format_ARGB32);
         for (int y = top; y <= bottom; ++y) {
             for (int x = left; x <= right; ++x) {
                 const QPoint tile(x, y);
                 if (tile == spawn || tile == exit) continue;
                 const int current = m_tileMap.tileAt(x, y);
                 if (current == TileMap::ExitTile || current == TileMap::WaterTile || current == TileMap::CliffTile) continue;
-                // Collision is a separate invisible layer. Replacing the tile here
-                // produced obvious NatureTile/WallTile rectangles below decorations.
-                const int centerX = (left + right) / 2;
-                const bool caveMouth = sp.key == QStringLiteral("cave")
-                                       && y == bottom && x == centerX;
+                const int centerX = qFloor(worldTarget.center().x()
+                                           / static_cast<double>(TileMap::TileSize));
                 const bool narrowBase = sp.key == QStringLiteral("rock_small")
                                         || sp.key == QStringLiteral("signpost")
                                         || sp.key == QStringLiteral("prayer_flag_pole");
                 const bool hitsNarrowBase = !narrowBase || (y == bottom && x == centerX);
-                if (!caveMouth && hitsNarrowBase) {
-                    m_tileMap.addDecorationCollision(tile, placementIsStructural(sp.key));
+                if (!hitsNarrowBase) continue;
+
+                // Match collision to pixels that are actually visible at the
+                // object's base. The previous bounding-box footprint blocked
+                // transparent parts of trees, buildings, caves, and rocks,
+                // making ordinary-looking road tiles behave like walls.
+                const QRect tileRect(x * TileMap::TileSize, y * TileMap::TileSize,
+                                     TileMap::TileSize, TileMap::TileSize);
+                const QRect sampleRect = tileRect.intersected(footprint).intersected(worldTarget);
+                int samples = 0;
+                int opaqueSamples = 0;
+                for (int py = sampleRect.top(); py <= sampleRect.bottom(); py += 2) {
+                    for (int px = sampleRect.left(); px <= sampleRect.right(); px += 2) {
+                        const int sx = qBound(0, (px - worldTarget.left()) * image.width()
+                                                   / qMax(1, worldTarget.width()), image.width() - 1);
+                        const int sy = qBound(0, (py - worldTarget.top()) * image.height()
+                                                   / qMax(1, worldTarget.height()), image.height() - 1);
+                        ++samples;
+                        if (qAlpha(image.pixel(sx, sy)) > 32) ++opaqueSamples;
+                    }
+                }
+                if (opaqueSamples >= qMax(2, samples / 20)) {
+                    m_tileMap.addDecorationCollision(tile, true);
                 }
             }
         }
@@ -1126,26 +1481,33 @@ void OverworldScene::applyDecorationCollision()
     // Clear actual interaction space after scenery footprints are applied.
     // Previously the area-2/3 bosses shared cave entrances and the regional
     // quest objects were buried inside ore/stupa/cave collision footprints.
-    for (const NPC &npc : m_npcs) clearInteractionArea(npc.tilePosition(), npc.role() == NPC::Role::Boss ? 2 : 1);
-    clearInteractionArea(spawn, 1);
-    clearInteractionArea(exit, 1);
-    clearInteractionArea(bossSanctumEntranceTile(), 2);
+    // Only clear the authored standing tile. Clearing a radius here used to
+    // erase nearby scenery collision too, so players could walk through the
+    // visible sides of caves, shrines, trees, and buildings.
+    for (const NPC &npc : m_npcs) clearInteractionArea(npc.tilePosition(), 0);
+    clearInteractionArea(spawn, 0);
+    clearInteractionArea(exit, 0);
+    clearInteractionArea(bossSanctumEntranceTile(), 0);
+    if (m_loadedAreaNumber == 1) {
+        clearInteractionArea(ganeshTempleEntranceTile(), 0);
+    }
     if (m_loadedAreaNumber >= 1 && m_loadedAreaNumber <= 4) {
-        clearInteractionArea(dungeonEntranceTile(), 2);
+        clearInteractionArea(dungeonEntranceTile(), 0);
     }
     if (m_loadedAreaNumber >= 2 && m_loadedAreaNumber <= 4) {
-        clearInteractionArea(m_tileMap.tileFromWorldPoint(regionalQuestObjectPosition()), 2);
+        clearInteractionArea(m_tileMap.tileFromWorldPoint(regionalQuestObjectPosition()), 0);
     } else if (m_loadedAreaNumber == 1) {
-        clearInteractionArea(QPoint(7, 13), 2);
+        clearInteractionArea(QPoint(7, 13), 0);
     }
-    preserveSpawnToExitRoute();
+    warnIfSpawnToExitRouteBlocked();
 }
 
 void OverworldScene::clearInteractionArea(const QPoint &center, int radius)
 {
-    const int replacement = m_loadedAreaNumber == 4 ? TileMap::SnowTile
-        : (m_loadedAreaNumber == 3 ? TileMap::DarkGroundTile
-           : (m_loadedAreaNumber == 2 ? TileMap::MountainPathTile : TileMap::DirtTile));
+    const int replacement = m_loadedAreaNumber == 5 ? TileMap::StonePathTile
+        : (m_loadedAreaNumber == 4 ? TileMap::SnowTile
+           : (m_loadedAreaNumber == 3 ? TileMap::DarkGroundTile
+              : (m_loadedAreaNumber == 2 ? TileMap::MountainPathTile : TileMap::DirtTile)));
     for (int y = center.y() - radius; y <= center.y() + radius; ++y) {
         for (int x = center.x() - radius; x <= center.x() + radius; ++x) {
             if (x <= 0 || y <= 0 || x >= m_tileMap.mapWidth() - 1 || y >= m_tileMap.mapHeight() - 1) continue;
@@ -1163,7 +1525,7 @@ void OverworldScene::clearInteractionArea(const QPoint &center, int radius)
     }
 }
 
-void OverworldScene::preserveSpawnToExitRoute()
+void OverworldScene::warnIfSpawnToExitRouteBlocked() const
 {
     if (!hasCollisionSafeSpawnToExitRoute()) {
         qWarning() << "No collision-safe spawn-to-exit route in area" << m_loadedAreaNumber;
@@ -1235,15 +1597,18 @@ bool OverworldScene::requiredInteractionApproachesReachable() const
         }
         return false;
     };
-
-    if (m_loadedAreaNumber >= 1 && m_loadedAreaNumber <= 4) {
-        if (!hasApproach(dungeonEntranceTile(), 1)) return false;
-        if (!hasApproach(bossSanctumEntranceTile(), 1)) return false;
-    }
+    // Door interactions use one exact tile directly in front of the artwork.
+    // The player cannot activate a cave while standing inside or beside it.
+    if (!visited.contains(bossSanctumEntranceTile())) return false;
+    if (m_loadedAreaNumber >= 1 && m_loadedAreaNumber <= 4
+        && !visited.contains(dungeonEntranceTile())) return false;
     if (m_loadedAreaNumber == 1) {
-        if (!hasApproach(QPoint(16, 8), 1) || !hasApproach(QPoint(7, 13), 1)) return false;
+        if (!visited.contains(ganeshTempleEntranceTile()) || !hasApproach(QPoint(7, 13), 1)) return false;
     } else if (m_loadedAreaNumber >= 2 && m_loadedAreaNumber <= 4) {
         if (!hasApproach(m_tileMap.tileFromWorldPoint(regionalQuestObjectPosition()), 1)) return false;
+    } else if (m_loadedAreaNumber == 5) {
+        const QPoint spawn = m_tileMap.spawnTile();
+        if (!hasApproach(spawn + QPoint(1, 0), 1)) return false;
     }
     for (const NPC &npc : m_npcs) {
         if (!hasApproach(npc.tilePosition(), 1)) return false;
@@ -1254,41 +1619,202 @@ bool OverworldScene::requiredInteractionApproachesReachable() const
 void OverworldScene::drawHud(QPainter &painter, const QSize &viewportSize) const
 {
     painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, true);
+
+    const QColor antiqueGold(185, 151, 88);
+    const QColor paleGold(238, 216, 157);
+    painter.save();
+    painter.scale(0.72, 0.72);
+    const QRect hudPanel(14, 14, 430, 142);
+
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(0, 0, 0, 138));
-    painter.drawRoundedRect(QRect(12, 12, 284, m_loadedAreaNumber == 5 ? 108 : 88), 12, 12);
+    painter.setBrush(QColor(0, 0, 0, 125));
+    painter.drawRoundedRect(hudPanel.translated(3, 5), 9, 9);
+    QLinearGradient panelFill(hudPanel.topLeft(), hudPanel.bottomLeft());
+    panelFill.setColorAt(0.0, QColor(23, 25, 34, 232));
+    panelFill.setColorAt(0.55, QColor(12, 15, 22, 218));
+    panelFill.setColorAt(1.0, QColor(7, 9, 14, 226));
+    painter.setBrush(panelFill);
+    painter.setPen(QPen(antiqueGold, 2));
+    painter.drawRoundedRect(hudPanel, 9, 9);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(246, 222, 164, 75), 1));
+    painter.drawRoundedRect(hudPanel.adjusted(5, 5, -5, -5), 6, 6);
 
-    painter.setPen(QColor(255, 230, 170));
-    painter.setFont(QFont(QStringLiteral("Cinzel"), 12, QFont::DemiBold));
-    painter.drawText(QRect(22, 18, 250, 22), Qt::AlignLeft | Qt::AlignVCenter, areaName());
+    // Karmic spirit emblem: an octagonal frame and three linked rings echo
+    // the reference HUD without importing another game's artwork.
+    const QRect emblemRect(27, 37, 84, 84);
+    QPolygon emblemFrame;
+    emblemFrame << QPoint(emblemRect.left() + 14, emblemRect.top())
+                << QPoint(emblemRect.right() - 14, emblemRect.top())
+                << QPoint(emblemRect.right(), emblemRect.top() + 14)
+                << QPoint(emblemRect.right(), emblemRect.bottom() - 14)
+                << QPoint(emblemRect.right() - 14, emblemRect.bottom())
+                << QPoint(emblemRect.left() + 14, emblemRect.bottom())
+                << QPoint(emblemRect.left(), emblemRect.bottom() - 14)
+                << QPoint(emblemRect.left(), emblemRect.top() + 14);
+    QRadialGradient emblemGlow(emblemRect.center(), emblemRect.width() * 0.58);
+    const QColor karmaGlow = m_state.karma() < 0 ? QColor(135, 78, 168) : QColor(201, 185, 92);
+    emblemGlow.setColorAt(0.0, QColor(karmaGlow.red(), karmaGlow.green(), karmaGlow.blue(), 90));
+    emblemGlow.setColorAt(1.0, QColor(5, 8, 12, 245));
+    painter.setBrush(emblemGlow);
+    painter.setPen(QPen(antiqueGold, 2));
+    painter.drawPolygon(emblemFrame);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(233, 213, 139, 185), 2));
+    painter.drawEllipse(QRect(emblemRect.center().x() - 24, emblemRect.center().y() - 17, 33, 33));
+    painter.drawEllipse(QRect(emblemRect.center().x() - 9, emblemRect.center().y() - 17, 33, 33));
+    painter.drawEllipse(QRect(emblemRect.center().x() - 17, emblemRect.center().y() - 3, 33, 33));
+    painter.setBrush(karmaGlow);
+    painter.setPen(Qt::NoPen);
+    painter.drawEllipse(emblemRect.center(), 4, 4);
 
-    painter.setFont(QFont(QStringLiteral("Arial"), 10, QFont::Bold));
-    painter.setPen(Qt::white);
-    painter.drawText(QRect(22, 44, 250, 18), Qt::AlignLeft,
-                     QStringLiteral("HP %1/%2   STR %3").arg(m_state.playerHp()).arg(m_state.playerMaxHp()).arg(m_state.playerStrength()));
-    painter.drawText(QRect(22, 62, 250, 18), Qt::AlignLeft,
-                     QStringLiteral("Karma %1   Darkness %2").arg(m_state.karma()).arg(m_state.worldDarkness()));
-    painter.drawText(QRect(22, 80, 250, 18), Qt::AlignLeft,
-                     m_disasterSystem.isActive()
-                         ? QStringLiteral("Disaster: %1").arg(m_disasterSystem.activeName())
-                          : QStringLiteral("Safe weather. Explore carefully."));
+    painter.setFont(QFont(QStringLiteral("Cinzel"), 11, QFont::DemiBold));
+    painter.setPen(QColor(5, 4, 3, 210));
+    painter.drawText(QRect(126, 20, 294, 20).translated(1, 2),
+                     Qt::AlignLeft | Qt::AlignVCenter, areaName().toUpper());
+    painter.setPen(paleGold);
+    painter.drawText(QRect(126, 20, 294, 20),
+                     Qt::AlignLeft | Qt::AlignVCenter, areaName().toUpper());
+
+    const auto drawStatusBar = [&](const QRect &bar, double ratio, const QColor &fillColor,
+                                   const QString &label) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(0, 0, 0, 155));
+        painter.drawRect(bar.translated(2, 3));
+        QLinearGradient rim(bar.topLeft(), bar.bottomRight());
+        rim.setColorAt(0.0, QColor(231, 210, 157));
+        rim.setColorAt(0.32, QColor(103, 84, 55));
+        rim.setColorAt(0.72, QColor(203, 175, 112));
+        rim.setColorAt(1.0, QColor(69, 57, 43));
+        painter.setBrush(rim);
+        painter.setPen(Qt::NoPen);
+        painter.drawRect(bar);
+        const QRect channel = bar.adjusted(3, 3, -3, -3);
+        painter.fillRect(channel, QColor(20, 22, 27, 235));
+        const int fillWidth = qBound(0, qRound(channel.width() * qBound(0.0, ratio, 1.0)),
+                                     channel.width());
+        if (fillWidth > 0) {
+            QLinearGradient liquid(channel.topLeft(), channel.bottomLeft());
+            liquid.setColorAt(0.0, fillColor.lighter(132));
+            liquid.setColorAt(0.42, fillColor);
+            liquid.setColorAt(1.0, fillColor.darker(150));
+            painter.fillRect(QRect(channel.left(), channel.top(), fillWidth, channel.height()), liquid);
+            painter.fillRect(QRect(channel.left(), channel.top(), fillWidth, 2),
+                             QColor(255, 255, 255, 55));
+        }
+        painter.setFont(QFont(QStringLiteral("Arial"), 8, QFont::Bold));
+        painter.setPen(QColor(0, 0, 0, 210));
+        painter.drawText(bar.translated(1, 1), Qt::AlignCenter, label);
+        painter.setPen(QColor(248, 246, 235));
+        painter.drawText(bar, Qt::AlignCenter, label);
+    };
+
+    const double hpRatio = static_cast<double>(qMax(0, m_state.playerHp()))
+                           / qMax(1, m_state.playerMaxHp());
+    const double karmaRatio = qBound(0.0, 0.5 + m_state.karma() / 100.0, 1.0);
+    const double darknessRatio = qBound(0.0, m_state.worldDarkness() / 100.0, 1.0);
+    drawStatusBar(QRect(126, 43, 294, 17), hpRatio, QColor(153, 43, 39),
+                  QStringLiteral("HP  %1 / %2").arg(m_state.playerHp()).arg(m_state.playerMaxHp()));
+    drawStatusBar(QRect(126, 64, 294, 17), karmaRatio,
+                  m_state.karma() < 0 ? QColor(102, 72, 155) : QColor(50, 112, 145),
+                  QStringLiteral("KARMA  %1").arg(m_state.karma()));
+    drawStatusBar(QRect(126, 85, 294, 17), darknessRatio, QColor(72, 116, 73),
+                  QStringLiteral("DARKNESS  %1").arg(m_state.worldDarkness()));
+
+    const bool utilityUnlocked[] = {
+        m_state.upgradeRank(QStringLiteral("Warrior")) > 0 || m_state.hasUtility(QStringLiteral("wind_step")),
+        m_state.upgradeRank(QStringLiteral("Guardian")) > 0 || m_state.hasUtility(QStringLiteral("thread_ward")),
+        m_state.upgradeRank(QStringLiteral("Shaman")) > 0 || m_state.hasUtility(QStringLiteral("hearth_prayer")),
+        m_state.upgradeRank(QStringLiteral("Shaman")) >= 3 || m_state.hasUtility(QStringLiteral("spirit_sight"))
+    };
+    for (int i = 0; i < 4; ++i) {
+        const QRect slot(126 + i * 34, 108, 28, 28);
+        painter.setBrush(utilityUnlocked[i] ? QColor(38, 43, 44, 242) : QColor(14, 16, 20, 218));
+        painter.setPen(QPen(utilityUnlocked[i] ? antiqueGold : QColor(80, 82, 84), 2));
+        painter.drawRect(slot);
+        const QColor iconColor = utilityUnlocked[i] ? QColor(226, 216, 170) : QColor(96, 99, 103);
+        painter.setPen(QPen(iconColor, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.setBrush(QColor(iconColor.red(), iconColor.green(), iconColor.blue(),
+                                utilityUnlocked[i] ? 105 : 35));
+        if (i == 0) {
+            painter.drawLine(slot.left() + 6, slot.bottom() - 7,
+                             slot.right() - 7, slot.top() + 7);
+            QPolygon arrow;
+            arrow << QPoint(slot.right() - 13, slot.top() + 6)
+                  << QPoint(slot.right() - 5, slot.top() + 5)
+                  << QPoint(slot.right() - 6, slot.top() + 13);
+            painter.drawPolygon(arrow);
+        } else if (i == 1) {
+            QPolygon shield;
+            shield << QPoint(slot.center().x(), slot.top() + 5)
+                   << QPoint(slot.right() - 6, slot.top() + 9)
+                   << QPoint(slot.right() - 8, slot.bottom() - 8)
+                   << QPoint(slot.center().x(), slot.bottom() - 4)
+                   << QPoint(slot.left() + 7, slot.bottom() - 8)
+                   << QPoint(slot.left() + 5, slot.top() + 9);
+            painter.drawPolygon(shield);
+        } else if (i == 2) {
+            QPolygon flame;
+            flame << QPoint(slot.center().x(), slot.top() + 4)
+                  << QPoint(slot.right() - 6, slot.center().y())
+                  << QPoint(slot.center().x() + 4, slot.bottom() - 5)
+                  << QPoint(slot.center().x(), slot.bottom() - 3)
+                  << QPoint(slot.left() + 6, slot.center().y() + 3)
+                  << QPoint(slot.center().x() - 2, slot.top() + 11);
+            painter.drawPolygon(flame);
+        } else {
+            painter.drawEllipse(slot.adjusted(5, 8, -5, -8));
+            painter.setBrush(iconColor);
+            painter.drawEllipse(slot.center(), 3, 3);
+        }
+        painter.setBrush(QColor(8, 9, 12, 230));
+        painter.setPen(QPen(utilityUnlocked[i] ? paleGold : QColor(105, 105, 108), 1));
+        painter.drawEllipse(QPoint(slot.right() - 2, slot.bottom() - 2), 7, 7);
+        painter.setFont(QFont(QStringLiteral("Arial"), 7, QFont::Bold));
+        painter.drawText(QRect(slot.right() - 9, slot.bottom() - 9, 14, 14),
+                         Qt::AlignCenter, QString::number(i + 1));
+    }
+    painter.setFont(QFont(QStringLiteral("Arial"), 8, QFont::Bold));
+    painter.setPen(QColor(214, 218, 220));
+    painter.drawText(QRect(271, 108, 146, 14), Qt::AlignRight,
+                     QStringLiteral("STR %1   FRAG %2")
+                         .arg(m_state.playerStrength()).arg(m_state.spiritFragments()));
+    painter.setFont(QFont(QStringLiteral("Arial"), 7));
+    painter.setPen(QColor(154, 158, 164));
+    painter.drawText(QRect(271, 123, 146, 13), Qt::AlignRight,
+                     QStringLiteral("BATTLE UTILITIES"));
+    painter.restore();
+
+    const QRect infoPanel(viewportSize.width() - 210, 10, 200, m_loadedAreaNumber == 5 ? 88 : 72);
+    painter.setBrush(QColor(8, 11, 17, 210));
+    painter.setPen(QPen(antiqueGold, 1));
+    painter.drawRoundedRect(infoPanel, 8, 8);
+    painter.setFont(QFont(QStringLiteral("Arial"), 8, QFont::Bold));
+    painter.setPen(QColor(142, 211, 164));
+    painter.drawText(infoPanel.adjusted(9, 6, -7, -35), Qt::AlignLeft | Qt::AlignTop,
+                     QStringLiteral("PATH: CLEAR"));
+    painter.setFont(QFont(QStringLiteral("Arial"), 8));
+    painter.setPen(QColor(210, 215, 222));
+    painter.drawText(QRect(infoPanel.left() + 9, infoPanel.top() + 23, infoPanel.width() - 18, 12),
+                     Qt::AlignLeft, QStringLiteral("Q  Journal    |    Z / E  Interact"));
+    painter.setPen(QColor(142, 147, 155));
+    painter.drawText(QRect(infoPanel.left() + 9, infoPanel.top() + 37, infoPanel.width() - 18, 12),
+                     Qt::AlignLeft, QStringLiteral("WASD  Move    |    Shift  Focus"));
+    painter.setPen(QColor(142, 147, 155));
+    painter.drawText(QRect(infoPanel.left() + 9, infoPanel.top() + 51, infoPanel.width() - 18, 12),
+                     Qt::AlignLeft, QStringLiteral("F11  Fullscreen    |    F10  Window"));
     if (m_loadedAreaNumber == 5) {
         painter.setPen(QColor(150, 220, 255));
-        painter.drawText(QRect(22, 98, 260, 18), Qt::AlignLeft,
-                         QStringLiteral("Run %1: %2").arg(m_state.spiritRunsCompleted() + 1)
-                             .arg(m_state.spiritRealmModifier()));
+        painter.drawText(QRect(infoPanel.left() + 9, infoPanel.top() + 67,
+                               infoPanel.width() - 18, 12), Qt::AlignLeft,
+                         QStringLiteral("RUN %1  •  %2").arg(m_state.spiritRunsCompleted() + 1)
+                             .arg(m_state.spiritRealmModifier().toUpper()));
     }
 
-    painter.setBrush(QColor(0, 0, 0, 120));
-    painter.drawRoundedRect(QRect(viewportSize.width() - 238, 12, 226, 70), 12, 12);
-    painter.setPen(QColor(220, 230, 240));
-    painter.setFont(QFont(QStringLiteral("Arial"), 10));
-    painter.drawText(QRect(viewportSize.width() - 226, 22, 200, 16), Qt::AlignLeft, QStringLiteral("WASD / Arrows: move"));
-    painter.drawText(QRect(viewportSize.width() - 226, 40, 200, 16), Qt::AlignLeft, QStringLiteral("Z / Enter: interact"));
-    painter.drawText(QRect(viewportSize.width() - 226, 58, 200, 16), Qt::AlignLeft, QStringLiteral("Q: quest journal   F11: fullscreen"));
     if (m_townBannerMs > 0 && !m_currentTownName.isEmpty()) {
         const int alpha = qBound(0, m_townBannerMs, 700) * 210 / 700;
-        const QRect banner(viewportSize.width() / 2 - 175, 102, 350, 48);
+        const QRect banner(viewportSize.width() / 2 - 140, 130, 280, 40);
         painter.setPen(QPen(QColor(236, 214, 166, alpha), 1));
         painter.setBrush(QColor(20, 17, 14, qMin(185, alpha)));
         painter.drawRoundedRect(banner, 8, 8);
@@ -1698,7 +2224,9 @@ void OverworldScene::drawBossSanctum(QPainter &painter, const QSize &viewportSiz
     painter.setFont(QFont(QStringLiteral("Georgia"), 10));
     painter.drawText(QRect(70, viewportSize.height() - 68, viewportSize.width() - 140, 22), Qt::AlignCenter,
                      bossPreparationReady()
-                         ? QStringLiteral("Press Z to cross the seal and confront the guardian")
+                         ? (m_bossChallengeDelivered
+                                ? QStringLiteral("Press Z to cross the seal and confront the guardian")
+                                : QStringLiteral("Press Z to answer the guardian's challenge"))
                          : QStringLiteral("The broken regional vow keeps the inner seal closed"));
     painter.setPen(QColor(155, 164, 172));
     painter.setFont(QFont(QStringLiteral("Georgia"), 8));
@@ -1710,9 +2238,7 @@ void OverworldScene::drawBossSanctum(QPainter &painter, const QSize &viewportSiz
 bool OverworldScene::nearGaneshTempleEntrance() const
 {
     if (m_insideTemple || m_loadedAreaNumber != 1) return false;
-    const QPointF entrance(16.5 * TileMap::TileSize, 8.5 * TileMap::TileSize);
-    const QPointF delta = m_player.center() - entrance;
-    return delta.x() * delta.x() + delta.y() * delta.y() <= 72.0 * 72.0;
+    return playerIsOnApproachTile(ganeshTempleEntranceTile());
 }
 
 bool OverworldScene::nearTempleOffering() const
@@ -1730,31 +2256,34 @@ QString OverworldScene::currentDungeonId() const
 
 QPoint OverworldScene::dungeonEntranceTile() const
 {
-    const QVector<QPoint> entrances{
-        QPoint(4, 20), QPoint(32, 18), QPoint(25, 20), QPoint(33, 21)
+    const QVector<SpritePlacement> entrances{
+        {QStringLiteral("cave"), QPoint(2, 18), QSize(4, 3), QPoint(-10, -52)},
+        {QStringLiteral("cave"), QPoint(30, 15), QSize(4, 3), QPoint(-10, -52)},
+        {QStringLiteral("cave"), QPoint(23, 17), QSize(4, 3), QPoint(-10, -52)},
+        {QStringLiteral("cave"), QPoint(32, 18), QSize(4, 3), QPoint(-10, -52)}
     };
-    return entrances.at(qBound(1, m_loadedAreaNumber, 4) - 1);
+    return placementFrontApproachTile(entrances.at(qBound(1, m_loadedAreaNumber, 4) - 1));
 }
 
 bool OverworldScene::nearDungeonEntrance() const
 {
     if (m_insideDungeon || m_loadedAreaNumber < 1 || m_loadedAreaNumber > 4
         || m_state.hasClearedDungeon(currentDungeonId())) return false;
-    const QPoint entranceTile = dungeonEntranceTile();
-    const QPointF entrance((entranceTile.x() + 0.5) * TileMap::TileSize,
-                           (entranceTile.y() + 0.5) * TileMap::TileSize);
-    const QPointF delta = m_player.center() - entrance;
-    return delta.x() * delta.x() + delta.y() * delta.y() <= 76.0 * 76.0;
+    return playerIsOnApproachTile(dungeonEntranceTile());
 }
 
 bool OverworldScene::nearBossSanctumEntrance() const
 {
     if (m_insideBossSanctum || m_state.currentScriptedBossDefeated()) return false;
-    const QPoint tile = bossSanctumEntranceTile();
-    const QPointF entrance((tile.x() + 0.5) * TileMap::TileSize,
-                           (tile.y() + 0.5) * TileMap::TileSize);
-    const QPointF delta = m_player.center() - entrance;
-    return delta.x() * delta.x() + delta.y() * delta.y() <= 76.0 * 76.0;
+    return playerIsOnApproachTile(bossSanctumEntranceTile());
+}
+
+bool OverworldScene::playerIsOnApproachTile(const QPoint &tile) const
+{
+    const QRectF feet = m_player.collisionRect();
+    const QPoint feetTile = m_tileMap.tileFromWorldPoint(
+        QPointF(feet.center().x(), feet.bottom() - 0.5));
+    return feetTile == tile;
 }
 
 bool OverworldScene::nearSpiritTreasure() const
@@ -1958,12 +2487,13 @@ void OverworldScene::enterBossSanctum()
 {
     const BossDefinition boss = bossDefinitionForNumber(m_state.bossNumber());
     m_insideBossSanctum = true;
+    m_bossChallengeDelivered = false;
     m_sanctumAnimationMs = 0;
     m_player.clearInput();
     m_bellSoundRequested = true;
     m_pendingDialog.valid = true;
     m_pendingDialog.speaker = boss.displayName;
-    m_pendingDialog.portraitFile = boss.mapSpriteFile;
+    m_pendingDialog.portraitFile = boss.portraitFile;
     m_pendingDialog.lines = QStringList{
         boss.encounterLine,
         QStringLiteral("You have found the guardian's hidden refuge: %1.").arg(bossSanctumName())
@@ -1977,7 +2507,7 @@ void OverworldScene::confrontBossInSanctum()
     if (!bossPreparationReady()) {
         m_pendingDialog.valid = true;
         m_pendingDialog.speaker = QStringLiteral("Guardian Seal");
-        m_pendingDialog.portraitFile = boss.mapSpriteFile;
+        m_pendingDialog.portraitFile = boss.portraitFile;
         m_pendingDialog.lines = QStringList{
             QStringLiteral("The inner seal rejects you. Restore this region's vow before confronting %1.")
                 .arg(boss.displayName),
@@ -1988,11 +2518,24 @@ void OverworldScene::confrontBossInSanctum()
         m_pendingDialog.lines << QStringLiteral("Press Q after leaving the sanctum to track the quest marker.");
         return;
     }
+    if (!m_bossChallengeDelivered) {
+        m_bossChallengeDelivered = true;
+        m_bellSoundRequested = true;
+        m_pendingDialog.valid = true;
+        m_pendingDialog.speaker = boss.displayName;
+        m_pendingDialog.portraitFile = boss.portraitFile;
+        m_pendingDialog.lines = bossPreludeForNumber(m_state.bossNumber());
+        m_pendingDialog.lines << boss.approachLine
+                              << QStringLiteral("The restored regional vow answers through %1. The guardian's seal begins to open.")
+                                     .arg(bossPreparationUtilityName())
+                              << QStringLiteral("When you are ready, press Z once more. Listen to the first pattern before choosing violence or mercy.");
+        return;
+    }
     m_pendingBattle.valid = true;
     m_pendingBattle.scriptedBossBattle = true;
 }
 
-void OverworldScene::rewardDungeonClear()
+void OverworldScene::rewardDungeonClear(bool spared)
 {
     const int area = qBound(1, m_loadedAreaNumber, 4);
     const QStringList relics{QStringLiteral("Windforged Khukuri"), QStringLiteral("Stone Ward Mask"),
@@ -2010,12 +2553,13 @@ void OverworldScene::rewardDungeonClear()
     }
     leaveDungeon();
     m_pendingDialog.valid = true;
-    m_pendingDialog.speaker = QStringLiteral("Dungeon Cache");
-    m_pendingDialog.lines = QStringList{
-        QStringLiteral("The region's dungeon is clear."),
-        QStringLiteral("You gain %1, one folklore page, and 4 spirit fragments. The relic is equipped.").arg(relic)
-    };
-    m_pendingDialog.portraitFile = QStringLiteral("young_monk.png");
+    m_pendingDialog.speaker = QStringLiteral("Aftermath — %1")
+                                  .arg(dungeonWardenNameForArea(area));
+    m_pendingDialog.lines = dungeonEpilogueForArea(area, spared);
+    m_pendingDialog.lines << QStringLiteral("The region's dungeon is clear.")
+                          << QStringLiteral("You gain %1, one folklore page, and 4 spirit fragments. The relic is equipped.")
+                                 .arg(relic);
+    m_pendingDialog.portraitFile = dungeonWardenPortraitForArea(area);
 }
 
 void OverworldScene::collectTempleOffering()
@@ -2160,8 +2704,8 @@ void OverworldScene::cycleEquippedRelic()
         m_pendingDialog.lines = QStringList{QStringLiteral("No relics found yet. Regional dungeon caches contain equipment.")};
         return;
     }
-    int index = owned.indexOf(m_state.equippedRelic());
-    index = (index + 1) % owned.size();
+    int index = static_cast<int>(owned.indexOf(m_state.equippedRelic()));
+    index = (index + 1) % static_cast<int>(owned.size());
     m_state.setEquippedRelic(owned.at(index));
     m_pendingDialog.lines = QStringList{QStringLiteral("Equipped %1. Press 4 again to cycle owned relics.").arg(owned.at(index))};
 }
@@ -2252,7 +2796,7 @@ void OverworldScene::interactWithNearestNpc()
         m_pendingDialog.valid = true;
         m_pendingDialog.speaker = animal.displayName();
         m_pendingDialog.lines = QStringList{animal.interactionLine()};
-        m_pendingDialog.portraitFile = QStringLiteral("villager.png");
+        m_pendingDialog.portraitFile = animal.portraitFile();
         return;
     }
 

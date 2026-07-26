@@ -30,6 +30,10 @@ public:
     void fadeToOverworld();
     void fadeToBattle(bool bossBattle);
     void stopMusic();
+    void setMusicVolume(double volume);
+    void setSfxVolume(double volume);
+    double musicVolume() const;
+    double sfxVolume() const;
 
     void playStep();
     void playHit();
@@ -44,6 +48,8 @@ private:
     MusicTrack m_targetTrack;
     int m_fadeMs;
     bool m_fadingOut;
+    double m_musicVolume;
+    double m_sfxVolume;
 
     QSoundEffect m_step;
     QSoundEffect m_hit;

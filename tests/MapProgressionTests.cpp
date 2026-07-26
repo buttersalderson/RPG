@@ -2,7 +2,9 @@
 #include "Enemy.h"
 #include "BattleSystem.h"
 #include "BossCatalog.h"
-#include "DisasterSystem.h"
+#include "BossHierarchy.h"
+#include "CharacterAppearance.h"
+#include "DamageSystem.h"
 #include "AmbientAnimal.h"
 #include "NPC.h"
 #include "OverworldScene.h"
@@ -21,7 +23,9 @@
 #include <QSet>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <iostream>
+#include <limits>
 
 namespace
 {
@@ -66,6 +70,7 @@ bool containsTile(const TileMap &map, int tileId)
     }
     return false;
 }
+
 }
 
 int main(int argc, char **argv)
@@ -121,6 +126,36 @@ int main(int argc, char **argv)
                       && loadedQuestState.spiritRunsCompleted() == 1,
                   "Spirit Realm blessings and run count must persist");
 
+    GameState stackedInventoryState;
+    stackedInventoryState.addItem(QStringLiteral("Sel Roti"));
+    stackedInventoryState.addItem(QStringLiteral("Sel Roti"));
+    stackedInventoryState.addItem(QStringLiteral("Sel Roti"));
+    const int retainedRoti = static_cast<int>(stackedInventoryState.inventory().count(QStringLiteral("Sel Roti")));
+    stackedInventoryState.beginNewGamePlus();
+    ok &= require(stackedInventoryState.inventory().count(QStringLiteral("Sel Roti")) == retainedRoti,
+                  "New Game+ must preserve consumable stack quantities");
+
+    QTemporaryDir legacyItemSave;
+    GameState legacyItemState;
+    legacyItemState.addItem(QStringLiteral("Mala"));
+    ok &= require(legacyItemState.saveWorldMemory(legacyItemSave.path()),
+                  "the legacy item migration fixture should save");
+    GameState migratedItemState;
+    ok &= require(migratedItemState.loadWorldMemory(legacyItemSave.path())
+                      && migratedItemState.hasItem(QStringLiteral("Marigold Mala"))
+                      && !migratedItemState.hasItem(QStringLiteral("Mala")),
+                  "legacy Mala rewards must migrate to the usable Marigold Mala item");
+
+    QTemporaryDir lostOfferingSave;
+    GameState lostOfferingState;
+    lostOfferingState.setSideQuestStage(QStringLiteral("area1_temple_offering"), 2);
+    ok &= require(lostOfferingState.saveWorldMemory(lostOfferingSave.path()),
+                  "the lost-offering repair fixture should save");
+    GameState repairedOfferingState;
+    ok &= require(repairedOfferingState.loadWorldMemory(lostOfferingSave.path())
+                      && repairedOfferingState.sideQuestStage(QStringLiteral("area1_temple_offering")) == 1,
+                  "legacy saves missing the collected temple offering must reopen its pickup marker");
+
     GameState utilityState;
     const QStringList utilityQuestIds{QStringLiteral("area1_temple_offering"), QStringLiteral("area2_repair_shrine"),
                                       QStringLiteral("area3_investigate_spirit"), QStringLiteral("area4_rescue_pilgrim")};
@@ -150,7 +185,6 @@ int main(int argc, char **argv)
     while (!emptyInventoryState.inventory().isEmpty()) {
         emptyInventoryState.removeItem(emptyInventoryState.inventory().first());
     }
-    emptyInventoryState.setLastDisasterBoss(15);
     ok &= require(emptyInventorySave.isValid() && emptyInventoryState.saveWorldMemory(emptyInventorySave.path()),
                   "an empty inventory should still save atomically");
     GameState loadedEmptyInventory;
@@ -158,8 +192,6 @@ int main(int argc, char **argv)
                   "an empty-inventory save should load");
     ok &= require(loadedEmptyInventory.inventory().isEmpty(),
                   "an intentionally empty inventory must not receive free fallback items on load");
-    ok &= require(loadedEmptyInventory.lastDisasterBoss() == 15,
-                  "the last disaster trigger must persist across save/load");
 
     QTemporaryDir corruptSave;
     QFile corruptFile(corruptSave.path() + QStringLiteral("/world_remembers.json"));
@@ -172,6 +204,31 @@ int main(int argc, char **argv)
                   "corrupt JSON must be rejected instead of treated as Continue data");
     ok &= require(stateBeforeCorruptLoad.playerName() == QStringLiteral("Unchanged"),
                   "rejecting a corrupt save must not partially mutate the current journey");
+
+    QTemporaryDir emptyObjectSave;
+    QFile emptyObjectFile(emptyObjectSave.path() + QStringLiteral("/world_remembers.json"));
+    ok &= require(emptyObjectFile.open(QIODevice::WriteOnly), "the empty-object save fixture should be writable");
+    emptyObjectFile.write("{}");
+    emptyObjectFile.close();
+    GameState stateBeforeEmptyObject;
+    stateBeforeEmptyObject.setPlayerName(QStringLiteral("Still Unchanged"));
+    ok &= require(!stateBeforeEmptyObject.loadWorldMemory(emptyObjectSave.path())
+                      && stateBeforeEmptyObject.playerName() == QStringLiteral("Still Unchanged"),
+                  "valid JSON without required save fields must be rejected without mutation");
+
+    GameState numericSafetyState;
+    numericSafetyState.addKarma(std::numeric_limits<int>::max());
+    numericSafetyState.addKarma(std::numeric_limits<int>::max());
+    numericSafetyState.addWorldDarkness(std::numeric_limits<int>::max());
+    numericSafetyState.addPlayerStrength(std::numeric_limits<int>::max());
+    numericSafetyState.addSpiritFragments(std::numeric_limits<int>::max());
+    numericSafetyState.healPlayer(std::numeric_limits<int>::max());
+    ok &= require(numericSafetyState.karma() == 1000000000
+                      && numericSafetyState.worldDarkness() == 1000000000
+                      && numericSafetyState.playerStrength() == 10000
+                      && numericSafetyState.spiritFragments() == 1000000000
+                      && numericSafetyState.playerHp() == numericSafetyState.playerMaxHp(),
+                  "runtime progression rewards must saturate instead of overflowing into invalid values");
 
     QSet<QString> minibossNames;
     for (int area = 1; area <= 4; ++area) {
@@ -193,6 +250,17 @@ int main(int argc, char **argv)
         bossIds.insert(boss.scriptedId(bossNumber));
         bossNames.insert(boss.displayName);
         bossMapSprites.insert(boss.mapSpriteFile);
+        ok &= require(!boss.encounterLine.trimmed().isEmpty()
+                          && !boss.approachLine.trimmed().isEmpty(),
+                      "every guardian needs distinct sanctum arrival and challenge buildup lines");
+        const QStringList prelude = bossPreludeForNumber(bossNumber);
+        const QStringList sparedEpilogue = bossEpilogueForNumber(bossNumber, true);
+        const QStringList defeatedEpilogue = bossEpilogueForNumber(bossNumber, false);
+        ok &= require(prelude.size() >= 3
+                          && sparedEpilogue.size() >= 2
+                          && defeatedEpilogue.size() >= 2
+                          && sparedEpilogue != defeatedEpilogue,
+                      "every guardian needs a substantial pre-story and distinct mercy/defeat aftermath");
         QString deck;
         for (int pattern : boss.attackPatterns) deck += QString::number(pattern) + QLatin1Char(',');
         attackDecks.insert(deck);
@@ -200,6 +268,14 @@ int main(int argc, char **argv)
                                + QStringLiteral("/characters/") + boss.mapSpriteFile);
         ok &= require(sprite.isFile() && sprite.size() > 0,
                       "every catalog boss must have a packaged map sprite");
+        QFileInfo portrait(QString::fromUtf8(TEST_ASSETS_ROOT)
+                           + QStringLiteral("/portraits/") + boss.portraitFile);
+        if (!portrait.isFile()) {
+            portrait.setFile(QString::fromUtf8(TEST_ASSETS_ROOT)
+                             + QStringLiteral("/characters/") + boss.portraitFile);
+        }
+        ok &= require(portrait.isFile() && portrait.size() > 0,
+                      "every guardian buildup must have a packaged dialog portrait");
         for (const QString &emotion : {QStringLiteral("sad"), QStringLiteral("angry"), QStringLiteral("hurt")}) {
             const QFileInfo emotionSprite(QString::fromUtf8(TEST_ASSETS_ROOT)
                                           + QStringLiteral("/battle/emotions/%1_%2.png")
@@ -215,6 +291,9 @@ int main(int argc, char **argv)
                       "battle loading must use the same boss ID as map progression");
         ok &= require(loadedBoss.name() == boss.displayName,
                       "battle loading must use the same boss name as the overworld");
+        ok &= require(loadedBoss.encounterLine() == boss.encounterLine
+                          && loadedBoss.approachLine() == boss.approachLine,
+                      "battle openings and first-turn telegraphs must retain each boss's authored voice");
         ok &= require(!loadedBoss.sprite().isNull() && !loadedBoss.hitSprite().isNull(),
                       "every catalog boss must have readable battle art");
         ok &= require(!loadedBoss.sadSprite().isNull(),
@@ -228,6 +307,58 @@ int main(int argc, char **argv)
     ok &= require(bossNames.size() == 8, "the first eight encounters must have unique names");
     ok &= require(bossMapSprites.size() == 8, "the first eight encounters must have unique map art");
     ok &= require(attackDecks.size() == 8, "every boss archetype must have a distinct attack deck");
+
+    const BossCombatStats guardianStats = scriptedBossStats(1, bossDefinitionForNumber(1));
+    const BossCombatStats mythicStats = scriptedBossStats(10, bossDefinitionForNumber(10));
+    const BossCombatStats echoStats = scriptedBossStats(21, bossDefinitionForNumber(21));
+    ok &= require(guardianStats.rank == BossRank::Guardian
+                      && mythicStats.rank == BossRank::MythicGuardian
+                      && echoStats.rank == BossRank::AscendantEcho,
+                  "boss numbers must advance through the authored hierarchy");
+    ok &= require(guardianStats.phaseCount == 2 && mythicStats.phaseCount == 3
+                      && mythicStats.defense > guardianStats.defense,
+                  "higher boss ranks must gain phases and defense through one combat profile");
+    GameState hierarchyState;
+    hierarchyState.setBossNumber(10);
+    Enemy hierarchyEnemy;
+    hierarchyEnemy.loadForBattle(QString::fromUtf8(TEST_ASSETS_ROOT), hierarchyState, true);
+    ok &= require(hierarchyEnemy.maxHp() == mythicStats.maxHp
+                      && hierarchyEnemy.damage() == mythicStats.attack
+                      && hierarchyEnemy.defense() == mythicStats.defense
+                      && hierarchyEnemy.rankName() == mythicStats.rankName,
+                  "battle enemies must use the same centralized hierarchy stats as progression");
+    ok &= require(bossPhaseForHealth(mythicStats, mythicStats.maxHp) == 0
+                      && bossPhaseForHealth(mythicStats, mythicStats.maxHp / 2) == 1
+                      && bossPhaseForHealth(mythicStats, mythicStats.maxHp / 5) == 2,
+                  "three-phase guardians must escalate at the hierarchy health thresholds");
+    ok &= require(bossStrikeTolerance(12) < bossStrikeTolerance(1)
+                      && bossStrikeTolerance(100000) >= 0.045,
+                  "higher-level boss sliders must narrow without becoming impossible");
+    ok &= require(bossObstacleRandomChancePercent(12) > bossObstacleRandomChancePercent(1)
+                      && bossUnlockedObstaclePatternCount(12) > bossUnlockedObstaclePatternCount(1)
+                      && bossUnlockedObstaclePatternCount(100000) <= 12,
+                  "boss level must increase obstacle unpredictability within the authored pattern set");
+    ok &= require(bossLowHealthDamageMultiplier(12, 41, 100) == 1.0
+                      && bossLowHealthDamageMultiplier(12, 40, 100) > 1.0
+                      && bossLowHealthDamageMultiplier(12, 20, 100)
+                             > bossLowHealthDamageMultiplier(12, 40, 100)
+                      && bossLowHealthDamageMultiplier(100000, 1, 100) <= 1.65,
+                  "boss damage must enrage below forty percent HP with a safe multiplier cap");
+
+    const DamageResult unarmoredStrike = DamageSystem::playerStrike(0.5, 4, 500, 0);
+    const DamageResult armoredStrike = DamageSystem::playerStrike(0.5, 4, 500, 25);
+    const DamageResult reducedHazard = DamageSystem::hazardHit(80, 0.5, 2, 40);
+    const DamageResult bossHazard = DamageSystem::scriptedBossHazardHit(12, 0.34, 0, 40, 100);
+    ok &= require(unarmoredStrike.grade == StrikeGrade::Perfect
+                      && unarmoredStrike.finalDamage > armoredStrike.finalDamage
+                      && armoredStrike.absorbedDamage > 0,
+                  "boss DEF must mitigate successful strikes without turning them into misses");
+    ok &= require(reducedHazard.finalDamage > 0
+                      && reducedHazard.finalDamage < reducedHazard.rawDamage,
+                  "player damage reduction must mitigate incoming phase-scaled hazards");
+    ok &= require(bossHazard.finalDamage == 34
+                      && bossHazard.finalDamage * 3 >= 100,
+                  "three unblocked scripted-boss hits must defeat a full-health player");
 
     Enemy timingEnemy;
     const int hpBeforeMiss = timingEnemy.hp();
@@ -273,6 +404,51 @@ int main(int argc, char **argv)
     ok &= require(adaptiveBattleState.playerHp() >= 0
                       && adaptiveBattleState.playerHp() <= adaptiveBattleState.playerMaxHp(),
                   "adaptive hazards must preserve valid player HP bounds");
+
+    GameState itemGuardState;
+    itemGuardState.setPlayerMaxHp(500);
+    itemGuardState.setPlayerHp(500);
+    itemGuardState.completeSideQuest(QStringLiteral("area1_temple_offering"));
+    itemGuardState.addItem(QStringLiteral("Khukuri"));
+    BattleSystem itemGuardBattle(itemGuardState);
+    itemGuardBattle.load(QString::fromUtf8(TEST_ASSETS_ROOT));
+    itemGuardBattle.startBattle(true);
+    const int hpBeforeGuardedKhukuri = itemGuardBattle.enemyHp();
+    itemGuardBattle.keyPress(Qt::Key_Right); itemGuardBattle.keyRelease(Qt::Key_Right);
+    itemGuardBattle.keyPress(Qt::Key_Right); itemGuardBattle.keyRelease(Qt::Key_Right);
+    itemGuardBattle.keyPress(Qt::Key_Return);
+    itemGuardBattle.keyPress(Qt::Key_Down); itemGuardBattle.keyRelease(Qt::Key_Down);
+    itemGuardBattle.keyPress(Qt::Key_Down); itemGuardBattle.keyRelease(Qt::Key_Down);
+    itemGuardBattle.keyPress(Qt::Key_Return);
+    ok &= require(itemGuardState.hasItem(QStringLiteral("Khukuri"))
+                      && itemGuardBattle.enemyHp() == hpBeforeGuardedKhukuri,
+                  "the Vow Guard must block damaging items without consuming them");
+
+    GameState mercyGuardState;
+    mercyGuardState.setPlayerMaxHp(500);
+    mercyGuardState.setPlayerHp(500);
+    mercyGuardState.completeSideQuest(QStringLiteral("area1_temple_offering"));
+    BattleSystem mercyGuardBattle(mercyGuardState);
+    mercyGuardBattle.load(QString::fromUtf8(TEST_ASSETS_ROOT));
+    mercyGuardBattle.startBattle(true);
+    mercyGuardBattle.keyPress(Qt::Key_Right); mercyGuardBattle.keyRelease(Qt::Key_Right);
+    mercyGuardBattle.keyPress(Qt::Key_Right); mercyGuardBattle.keyRelease(Qt::Key_Right);
+    mercyGuardBattle.keyPress(Qt::Key_Return);
+    mercyGuardBattle.keyPress(Qt::Key_Down); mercyGuardBattle.keyRelease(Qt::Key_Down);
+    mercyGuardBattle.keyPress(Qt::Key_Return); // Marigold Mala readies SPARE.
+    ok &= require(mercyGuardBattle.mercySealedByVowGuard()
+                      && !mercyGuardBattle.mercyAvailable()
+                      && mercyGuardBattle.vowGuardActive(),
+                  "pacifying an enemy must not bypass the unresolved Vow Guard through MERCY");
+
+    GameState endlessSafetyState;
+    endlessSafetyState.setBossNumber(100000);
+    Enemy endlessSafetyBoss;
+    endlessSafetyBoss.loadForBattle(QString::fromUtf8(TEST_ASSETS_ROOT), endlessSafetyState, true);
+    ok &= require(endlessSafetyBoss.maxHp() > 0 && endlessSafetyBoss.maxHp() <= 6000
+                      && endlessSafetyBoss.damage() > 0 && endlessSafetyBoss.damage() <= 180
+                      && endlessSafetyBoss.projectileSpeed() <= 7.5,
+                  "deep endless guardians must stay finite and within playable stat ceilings");
 
 
     TileMap map;
@@ -322,11 +498,20 @@ int main(int argc, char **argv)
                   "a full map reload must clear structural decoration collision");
     ok &= require(map.isBlockedTile(9999),
                   "unknown future tile IDs must fail closed until explicitly classified");
+    for (int walkableId : {TileMap::GrassTile, TileMap::DirtTile, TileMap::TempleFloorTile,
+                           TileMap::ExitTile, TileMap::FlowerGrassTile, TileMap::StonePathTile,
+                           TileMap::MountainPathTile, TileMap::DarkGroundTile, TileMap::CaveFloorTile,
+                           TileMap::SnowTile, TileMap::IceTile}) {
+        ok &= require(!map.isBlockedTile(walkableId),
+                      "every rendered walking-surface tile must remain terrain-walkable");
+    }
 
     NPC routineNpc(QStringLiteral("Routine Test"), QPoint(12, 12), QStringLiteral("player_male.png"), QStringList{}, NPC::Role::Villager);
     routineNpc.load(QString::fromUtf8(TEST_ASSETS_ROOT));
     routineNpc.setRoutine({QPoint(12, 12), QPoint(15, 12), QPoint(15, 14), QPoint(12, 14)},
                           NPC::Activity::Sweep, 24.0);
+    ok &= require(routineNpc.heldProp() == NPC::HeldProp::None,
+                  "work routines must not add detached held-object overlays");
     const QPointF routineStart = routineNpc.center();
     bool routineStayedWalkable = true;
     for (int elapsed = 0; elapsed < 12000; elapsed += 50) {
@@ -335,6 +520,30 @@ int main(int argc, char **argv)
     }
     ok &= require(routineStayedWalkable && routineNpc.center() != routineStart,
                   "villager routines must move while keeping their feet out of blocked terrain");
+
+    NPC carrierNpc(QStringLiteral("Carrier Test"), QPoint(13, 13), QStringLiteral("player_male.png"),
+                   QStringList{}, NPC::Role::Villager);
+    carrierNpc.setRoutine({QPoint(13, 13), QPoint(14, 13)}, NPC::Activity::Carry);
+    ok &= require(carrierNpc.heldProp() == NPC::HeldProp::None,
+                  "carrier routines must keep the procedural prop layer disabled");
+    carrierNpc.setHeldProp(NPC::HeldProp::Firewood);
+    ok &= require(carrierNpc.heldProp() == NPC::HeldProp::None,
+                  "explicit prop requests must not bypass the global overlay fix");
+
+    NPC kajiPropNpc(QStringLiteral("Kaji"), QPoint(13, 13), QStringLiteral("player_male.png"),
+                    QStringList{}, NPC::Role::Villager);
+    kajiPropNpc.setRoutine({QPoint(13, 13), QPoint(14, 13)}, NPC::Activity::Carry);
+    kajiPropNpc.setHeldProp(NPC::HeldProp::Firewood);
+    ok &= require(kajiPropNpc.heldProp() == NPC::HeldProp::None,
+                  "Kaji and every other NPC must reject detached held-object overlays");
+
+    GameState personalityState;
+    personalityState.completeSideQuest(QStringLiteral("area1_temple_offering"));
+    NPC personalityNpc(QStringLiteral("Sani"), QPoint(12, 12), QStringLiteral("player_female.png"),
+                       QStringList{QStringLiteral("Base village line")}, NPC::Role::Villager);
+    const QStringList rememberedDialog = personalityNpc.dialogForState(personalityState);
+    ok &= require(rememberedDialog.join(QLatin1Char(' ')).contains(QStringLiteral("Pema has stopped counting")),
+                  "villagers must remember local quest outcomes in their own voice");
 
     AmbientAnimal routineGoat(AmbientAnimal::Kind::Goat, QPoint(18, 12),
                               {QPoint(18, 12), QPoint(20, 12), QPoint(20, 14), QPoint(18, 14)});
@@ -357,41 +566,34 @@ int main(int argc, char **argv)
     ok &= require(!collisionPlayer.collisionRect().intersects(villagerBlocker),
                   "the player must not pass through a moving villager collider");
 
-    map.setFrozenShrineMap();
-    const QPoint shelterTestTile(10, 10);
-    const int shelterOriginal = map.tileAt(shelterTestTile.x(), shelterTestTile.y());
-    map.markShelter(shelterTestTile);
-    map.clearTemporaryDisasterTiles();
-    ok &= require(map.tileAt(shelterTestTile.x(), shelterTestTile.y()) == shelterOriginal,
-                  "temporary disaster markers must restore the exact original terrain");
-
-    map.setVillageHeartlandMap();
-    QVector<QVector<int>> beforeFlood(map.mapHeight(), QVector<int>(map.mapWidth()));
-    for (int y = 0; y < map.mapHeight(); ++y) {
-        for (int x = 0; x < map.mapWidth(); ++x) beforeFlood[y][x] = map.tileAt(x, y);
+    AmbientAnimal blockingCow(AmbientAnimal::Kind::Cow, QPoint(14, 14));
+    Player animalCollisionPlayer;
+    animalCollisionPlayer.setPositionFromTile(13, 14);
+    animalCollisionPlayer.keyPress(Qt::Key_D);
+    for (int elapsed = 0; elapsed < 1000; elapsed += 16) {
+        animalCollisionPlayer.update(16, map, QSize(800, 800), 1.0,
+                                     {blockingCow.collisionRect()});
     }
-    const int waterBefore = map.waterTiles().size();
-    map.expandWaterOnce();
-    ok &= require(map.waterTiles().size() > waterBefore,
-                  "the flood fixture should expand onto neighboring walkable terrain");
-    map.clearTemporaryDisasterTiles();
-    bool floodRestored = true;
-    for (int y = 0; y < map.mapHeight(); ++y) {
-        for (int x = 0; x < map.mapWidth(); ++x) floodRestored &= map.tileAt(x, y) == beforeFlood[y][x];
-    }
-    ok &= require(floodRestored, "ending a flood must restore every converted terrain tile");
+    animalCollisionPlayer.keyRelease(Qt::Key_D);
+    ok &= require(!animalCollisionPlayer.collisionRect().intersects(blockingCow.collisionRect()),
+                  "grounded animals must be solid dynamic blockers for the player");
 
-    GameState disasterState;
-    disasterState.setBossNumber(16); // boss 15 has just been completed
-    map.setAreaMap(5, disasterState.bossNumber());
-    DisasterSystem disasters;
-    disasters.maybeStartForBoss(disasterState, map);
-    ok &= require(disasters.isActive() && disasterState.lastDisasterBoss() == 15,
-                  "a milestone boss should start exactly one persistent disaster challenge");
-    disasters.reset(disasterState, map);
-    disasters.maybeStartForBoss(disasterState, map);
-    ok &= require(!disasters.isActive(),
-                  "reloading a completed milestone must not repeat the same disaster trigger");
+    // A defeated guardian must open the next route without a hidden objective
+    // blocker between chapters.
+    qputenv("GAULEY_CAPTURE_PATH", QByteArrayLiteral("chapter-progression-regression"));
+    qputenv("GAULEY_CAPTURE_PLAYER_TILE", QByteArrayLiteral("16,2"));
+    {
+        GameState progressionState;
+        progressionState.recordBossSpare(progressionState.currentScriptedBossId());
+        OverworldScene progressionScene(progressionState);
+        progressionScene.load(QString::fromUtf8(TEST_ASSETS_ROOT));
+        progressionScene.update(16, QSize(800, 800), true);
+        const MapTravelRequest travel = progressionScene.consumeMapTravelRequest();
+        ok &= require(progressionState.bossNumber() == 4 && travel.valid,
+                      "a resolved guardian must allow normal chapter progression");
+    }
+    qunsetenv("GAULEY_CAPTURE_PLAYER_TILE");
+    qunsetenv("GAULEY_CAPTURE_PATH");
 
     for (int area = 1; area <= 4; ++area) {
         map.setAreaMap(area, (area - 1) * 3 + 1);
@@ -408,16 +610,15 @@ int main(int argc, char **argv)
     for (int area = 1; area <= 4; ++area) {
         GameState decoratedState;
         decoratedState.setBossNumber((area - 1) * 3 + 1);
-        DisasterSystem decoratedDisasters;
-        OverworldScene decoratedScene(decoratedState, decoratedDisasters);
+        OverworldScene decoratedScene(decoratedState);
         decoratedScene.load(QString::fromUtf8(TEST_ASSETS_ROOT));
         ok &= require(decoratedScene.hasCollisionSafeSpawnToExitRoute(),
                       "every handcrafted area must keep a route after final scenery collision is applied");
         ok &= require(decoratedScene.requiredInteractionApproachesReachable(),
-                      "every cave, sanctum, quest object, and NPC must have a collision-safe approach");
+                      "every cave and temple doorway must retain its exact reachable front doorstep");
         QString actorProblem = decoratedScene.ambientActorCollisionProblem();
         bool actorsStayedSafe = actorProblem.isEmpty();
-        for (int elapsed = 0; elapsed < 12000; elapsed += 50) {
+        for (int elapsed = 0; elapsed < 60000; elapsed += 50) {
             decoratedScene.update(50, QSize(800, 800), true);
             const QString currentProblem = decoratedScene.ambientActorCollisionProblem();
             if (actorProblem.isEmpty() && !currentProblem.isEmpty()) actorProblem = currentProblem;
@@ -431,18 +632,62 @@ int main(int argc, char **argv)
                       "authored villager and animal routines must stay out of final scenery collision");
     }
 
+    // Regression for the village cave: walking toward the artwork must stop
+    // at its front tile, keep the prompt visible, and allow Z to enter. This
+    // previously failed because interaction used the sprite's center tile
+    // while the cave collision only covered a thin strip at its base.
+    qputenv("GAULEY_CAPTURE_PATH", QByteArrayLiteral("collision-regression"));
+    qputenv("GAULEY_CAPTURE_PLAYER_TILE", QByteArrayLiteral("30,19"));
+    {
+        GameState caveState;
+        caveState.setBossNumber(1);
+        OverworldScene caveScene(caveState);
+        caveScene.load(QString::fromUtf8(TEST_ASSETS_ROOT));
+        caveScene.keyPress(Qt::Key_Up);
+        for (int elapsed = 0; elapsed < 2000; elapsed += 16) {
+            caveScene.update(16, QSize(800, 800), true);
+        }
+        caveScene.keyRelease(Qt::Key_Up);
+        const int feetTileY = static_cast<int>((caveScene.playerRect().bottom() - 0.5)
+                                               / TileMap::TileSize);
+        ok &= require(feetTileY == 19,
+                      "the village cave body must stop the player at its front doorstep");
+        ok &= require(caveScene.interactionText().contains(QStringLiteral("Whispering Pine Hollow")),
+                      "the village cave prompt must remain visible while the player faces its blocked mouth");
+        caveScene.keyPress(Qt::Key_Z);
+        ok &= require(caveScene.isInsideBossSanctum(),
+                      "pressing Z on the village cave doorstep must enter the sanctum");
+    }
+    qunsetenv("GAULEY_CAPTURE_PLAYER_TILE");
+    qunsetenv("GAULEY_CAPTURE_PATH");
+
     for (int bossNumber : {13, 14, 25, 50}) {
         map.setAreaMap(5, bossNumber);
         ok &= require(hasPathToExit(map),
                       "procedural map must have a walkable spawn-to-exit route");
         ok &= require(!containsTile(map, TileMap::NatureTile),
                       "procedural maps must not contain the old tree-icon placeholder tile");
+        ok &= require(containsTile(map, TileMap::DarkGroundTile)
+                          && containsTile(map, TileMap::CaveFloorTile)
+                          && containsTile(map, TileMap::IceTile)
+                          && containsTile(map, TileMap::StonePathTile)
+                          && containsTile(map, TileMap::CliffTile)
+                          && containsTile(map, TileMap::WaterTile),
+                      "Spirit Realm seeds must preserve the dark, ice, path, cliff, and water terrain language");
+
+        GameState spiritState;
+        spiritState.setBossNumber(bossNumber);
+        OverworldScene spiritScene(spiritState);
+        spiritScene.load(QString::fromUtf8(TEST_ASSETS_ROOT));
+        ok &= require(spiritScene.hasCollisionSafeSpawnToExitRoute()
+                          && spiritScene.requiredInteractionApproachesReachable(),
+                      "every tested Spirit Realm seed must keep its treasure, sanctum doorstep, and exit reachable after scenery collision");
     }
 
     const QStringList animalSheets{
         QStringLiteral("dog_sheet.png"), QStringLiteral("horse_sheet.png"),
         QStringLiteral("cow_sheet.png"), QStringLiteral("chicken_sheet.png"),
-        QStringLiteral("bird_sheet.png")
+        QStringLiteral("bird_sheet.png"), QStringLiteral("mountain_goat_sheet.png")
     };
     for (const QString &fileName : animalSheets) {
         const QString path = QString::fromUtf8(TEST_ASSETS_ROOT)
@@ -473,6 +718,105 @@ int main(int argc, char **argv)
         }
         ok &= require(everyFrameVisible,
                       "every direction and movement cell in an animal sheet must contain artwork");
+    }
+
+    QSet<quint64> outfitFingerprints;
+    for (int avatar = 0; avatar < 2; ++avatar) {
+        for (int outfit = 0; outfit < 4; ++outfit) {
+            const QString relativePath = characterOutfitSpriteFile(avatar, outfit);
+            const QImage sheet(QString::fromUtf8(TEST_ASSETS_ROOT) + QLatin1Char('/') + relativePath);
+            const QPixmap customized = loadCharacterAppearance(QString::fromUtf8(TEST_ASSETS_ROOT),
+                                                                avatar, 2, outfit, 3);
+            ok &= require(!sheet.isNull() && sheet.hasAlphaChannel()
+                              && sheet.size() == QSize(1024, 1024),
+                          "every avatar/outfit choice must have its own readable 1024px transparent PNG");
+            ok &= require(!customized.isNull() && customized.size() == QSize(1024, 1024),
+                          "the runtime appearance loader must resolve every outfit PNG");
+            if (sheet.isNull()) continue;
+            ok &= require(sheet.width() % 4 == 0 && sheet.height() % 4 == 0,
+                          "every outfit PNG must preserve the four-by-four movement grid");
+
+            quint64 fingerprint = 1469598103934665603ULL;
+            for (int y = 0; y < sheet.height(); y += 17) {
+                for (int x = 0; x < sheet.width(); x += 17) {
+                    fingerprint ^= static_cast<quint64>(sheet.pixel(x, y));
+                    fingerprint *= 1099511628211ULL;
+                }
+            }
+            outfitFingerprints.insert(fingerprint);
+
+            const int frameWidth = sheet.width() / 4;
+            const int frameHeight = sheet.height() / 4;
+            for (int row = 0; row < 4; ++row) {
+                QVector<int> headCenters;
+                QVector<int> baselines;
+                for (int column = 0; column < 4; ++column) {
+                    bool visible = false;
+                    int left = frameWidth;
+                    int right = -1;
+                    int top = frameHeight;
+                    int bottom = -1;
+                    for (int y = row * frameHeight; y < (row + 1) * frameHeight; ++y) {
+                        for (int x = column * frameWidth; x < (column + 1) * frameWidth; ++x) {
+                            if (sheet.pixelColor(x, y).alpha() <= 32) continue;
+                            visible = true;
+                            const int localX = x - column * frameWidth;
+                            const int localY = y - row * frameHeight;
+                            left = qMin(left, localX);
+                            right = qMax(right, localX);
+                            top = qMin(top, localY);
+                            bottom = qMax(bottom, localY);
+                        }
+                    }
+                    ok &= require(visible, "every outfit sheet cell must contain its movement frame");
+                    if (!visible) continue;
+
+                    ok &= require(left >= 4 && right < frameWidth - 4
+                                      && top >= 4 && bottom < frameHeight - 4,
+                                  "outfit movement frames must not clip against cell boundaries");
+                    baselines.append(bottom);
+
+                    const int headBottom = top + qMax(1, qRound((bottom - top + 1) * 0.34));
+                    int headLeft = frameWidth;
+                    int headRight = -1;
+                    for (int localY = top; localY < headBottom; ++localY) {
+                        for (int localX = left; localX <= right; ++localX) {
+                            const int x = column * frameWidth + localX;
+                            const int y = row * frameHeight + localY;
+                            if (sheet.pixelColor(x, y).alpha() <= 32) continue;
+                            headLeft = qMin(headLeft, localX);
+                            headRight = qMax(headRight, localX);
+                        }
+                    }
+                    if (headRight >= headLeft) headCenters.append((headLeft + headRight) / 2);
+                }
+                if (headCenters.size() == 4) {
+                    const auto range = std::minmax_element(headCenters.cbegin(), headCenters.cend());
+                    ok &= require(*range.second - *range.first <= 8,
+                                  "outfit animation frames must keep a stable upper-body anchor");
+                }
+                if (baselines.size() == 4) {
+                    const auto range = std::minmax_element(baselines.cbegin(), baselines.cend());
+                    ok &= require(*range.second - *range.first <= 2,
+                                  "outfit animation frames must keep a stable foot baseline");
+                }
+            }
+        }
+    }
+    ok &= require(outfitFingerprints.size() == 8,
+                  "outfit choices must be distinct PNG artwork rather than runtime hue variants");
+
+    const QStringList battleBackgrounds{
+        QStringLiteral("bhulu_forest.png"), QStringLiteral("setok_gale_pass.png"),
+        QStringLiteral("lemlema_crowroot_shrine.png"), QStringLiteral("kiri_memory_peak.png"),
+        QStringLiteral("khyaak_ember_cavern.png"), QStringLiteral("pahiro_stone_chamber.png"),
+        QStringLiteral("kaalo_shadow_sanctuary.png"), QStringLiteral("simsime_frozen_sanctuary.png")
+    };
+    for (const QString &fileName : battleBackgrounds) {
+        const QImage arena(QString::fromUtf8(TEST_ASSETS_ROOT)
+                           + QStringLiteral("/battle/backgrounds/") + fileName);
+        ok &= require(!arena.isNull() && arena.width() >= 800 && arena.height() >= 600,
+                      "every boss arena must be a readable report-quality image");
     }
 
     int pngCount = 0;

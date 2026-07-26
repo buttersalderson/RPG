@@ -103,43 +103,48 @@ DialogSystem::DialogSystem()
       m_visibleCharacters(0),
       m_characterTimerMs(0),
       m_active(false),
-      m_finishedFlag(false)
+      m_finishedFlag(false),
+      m_portraitRequested(false)
 {
 }
 
 void DialogSystem::load(const QString &assetsRootPath)
 {
+    if (m_assetsRootPath != assetsRootPath) {
+        m_portraitCache.clear();
+    }
     m_assetsRootPath = assetsRootPath;
 }
 
 void DialogSystem::startDialog(const QString &speakerName, const QStringList &lines, const QString &portraitFileName)
 {
-    m_speakerName = speakerName.trimmed().isEmpty() ? QStringLiteral("गाउले") : speakerName.trimmed();
+    m_speakerName = speakerName.trimmed().isEmpty() ? QStringLiteral("गाउँले") : speakerName.trimmed();
     m_lines = lines.isEmpty() ? QStringList{QStringLiteral("...")} : lines;
     m_currentLine = 0;
     m_visibleCharacters = 0;
     m_characterTimerMs = 0;
     m_active = true;
     m_finishedFlag = false;
+    m_portraitRequested = !portraitFileName.trimmed().isEmpty();
     loadPortrait(portraitFileName);
 }
 
 void DialogSystem::start(const QStringList &lines, const QString &portraitFileName)
 {
-    startDialog(QStringLiteral("गाउलेको व्यथा"), lines, portraitFileName);
+    startDialog(QStringLiteral("गाउँलेको व्यथा"), lines, portraitFileName);
 }
 
 void DialogSystem::startSingleLine(const QString &line, const QString &portraitFileName)
 {
-    startDialog(QStringLiteral("गाउलेको व्यथा"), QStringList{line}, portraitFileName);
+    startDialog(QStringLiteral("गाउँलेको व्यथा"), QStringList{line}, portraitFileName);
 }
 
 void DialogSystem::update(int deltaMs)
 {
     if (!m_active) return;
     m_characterTimerMs += deltaMs;
-    while (m_characterTimerMs >= 40) {
-        m_characterTimerMs -= 40;
+    while (m_characterTimerMs >= 28) {
+        m_characterTimerMs -= 28;
         if (m_visibleCharacters < currentLine().size()) {
             ++m_visibleCharacters;
         } else {
@@ -152,24 +157,30 @@ void DialogSystem::draw(QPainter &painter, const QSize &viewportSize) const
 {
     if (!m_active) return;
 
-    const QRect boxRect(viewportSize.width() / 2 - 292, viewportSize.height() / 2 - 196, 584, 392);
-    const QRect portraitRect(boxRect.left() + 40, boxRect.top() + 91, 82, 82);
-    const QRect nameRect(boxRect.left() + 40, boxRect.top() + 35, boxRect.width() - 80, 36);
-    const QRect textRect(portraitRect.right() + 28, boxRect.top() + 101, boxRect.width() - 196, 185);
+    const QRect boxRect(viewportSize.width() / 2 - 292, viewportSize.height() - 322, 584, 294);
+    const QRect portraitRect(boxRect.left() + 35, boxRect.top() + 82, 96, 96);
+    const QRect nameRect(boxRect.left() + 38, boxRect.top() + 24, boxRect.width() - 76, 36);
+    const QRect textRect = m_portraitRequested
+                               ? QRect(portraitRect.right() + 28, boxRect.top() + 87,
+                                       boxRect.width() - 198, 150)
+                               : QRect(boxRect.left() + 46, boxRect.top() + 87,
+                                       boxRect.width() - 92, 150);
 
     painter.save();
     painter.fillRect(QRect(QPoint(0, 0), viewportSize), QColor(4, 4, 5, 132));
     drawParchment(painter, boxRect);
 
-    painter.setPen(QPen(QColor(90, 55, 25), 2));
-    painter.setBrush(QColor(187, 153, 96, 105));
-    painter.drawRect(portraitRect.adjusted(-5, -5, 5, 5));
-    if (!m_portrait.isNull()) {
-        painter.drawPixmap(portraitRect, m_portrait);
-    } else {
-        painter.setPen(QColor(70, 44, 22));
-        painter.setFont(manuscriptFont(13, QFont::Bold));
-        painter.drawText(portraitRect, Qt::AlignCenter, QStringLiteral("NPC"));
+    if (m_portraitRequested) {
+        painter.setPen(QPen(QColor(90, 55, 25), 2));
+        painter.setBrush(QColor(187, 153, 96, 105));
+        painter.drawRect(portraitRect.adjusted(-5, -5, 5, 5));
+        if (!m_portrait.isNull()) {
+            painter.drawPixmap(portraitRect, m_portrait);
+        } else {
+            painter.setPen(QColor(70, 44, 22));
+            painter.setFont(manuscriptFont(13, QFont::Bold));
+            painter.drawText(portraitRect, Qt::AlignCenter, QStringLiteral("NPC"));
+        }
     }
 
     painter.setPen(QColor(64, 38, 17));
@@ -178,8 +189,8 @@ void DialogSystem::draw(QPainter &painter, const QSize &viewportSize) const
     painter.drawText(nameRect, Qt::AlignCenter | Qt::AlignVCenter, m_speakerName);
 
     painter.setPen(QPen(QColor(117, 72, 30, 150), 1));
-    painter.drawLine(boxRect.left() + 82, boxRect.top() + 77,
-                     boxRect.right() - 82, boxRect.top() + 77);
+    painter.drawLine(boxRect.left() + 82, boxRect.top() + 68,
+                     boxRect.right() - 82, boxRect.top() + 68);
 
     painter.setPen(QColor(50, 35, 22));
     painter.setFont(manuscriptFont(15));
@@ -187,8 +198,14 @@ void DialogSystem::draw(QPainter &painter, const QSize &viewportSize) const
 
     painter.setFont(manuscriptFont(10, QFont::DemiBold, true));
     painter.setPen(QColor(91, 59, 29));
-    painter.drawText(QRect(boxRect.left() + 42, boxRect.bottom() - 45, boxRect.width() - 84, 22), Qt::AlignRight,
-                     QStringLiteral("Z / Enter  —  continue"));
+    const bool lineComplete = m_visibleCharacters >= currentLine().size();
+    painter.drawText(QRect(boxRect.left() + 42, boxRect.bottom() - 38, boxRect.width() - 84, 22),
+                     Qt::AlignRight,
+                     QStringLiteral("%1 / %2   •   Z / Enter: %3")
+                         .arg(m_currentLine + 1)
+                         .arg(m_lines.size())
+                         .arg(lineComplete ? QStringLiteral("continue")
+                                           : QStringLiteral("reveal text")));
     painter.restore();
 }
 
@@ -196,7 +213,7 @@ void DialogSystem::handleAdvanceKey()
 {
     if (!m_active) return;
     if (m_visibleCharacters < currentLine().size()) {
-        m_visibleCharacters = currentLine().size();
+        m_visibleCharacters = static_cast<int>(currentLine().size());
         return;
     }
     ++m_currentLine;
@@ -229,16 +246,29 @@ QString DialogSystem::currentLine() const
 void DialogSystem::loadPortrait(const QString &portraitFileName)
 {
     m_portrait = QPixmap();
-    if (portraitFileName.trimmed().isEmpty()) return;
+    const QString cacheKey = portraitFileName.trimmed();
+    if (cacheKey.isEmpty()) return;
+    const auto cached = m_portraitCache.constFind(cacheKey);
+    if (cached != m_portraitCache.cend()) {
+        m_portrait = cached.value();
+        return;
+    }
 
-    QString portraitPath = QDir(m_assetsRootPath).filePath(QStringLiteral("portraits/%1").arg(portraitFileName));
+    QString portraitPath = QDir(m_assetsRootPath).filePath(QStringLiteral("portraits/%1").arg(cacheKey));
     m_portrait = QPixmap(portraitPath);
     bool loadedMovementSheet = false;
     if (m_portrait.isNull()) {
-        portraitPath = QDir(m_assetsRootPath).filePath(QStringLiteral("characters/%1").arg(portraitFileName));
+        portraitPath = QDir(m_assetsRootPath).filePath(QStringLiteral("characters/%1").arg(cacheKey));
         m_portrait = QPixmap(portraitPath);
-        loadedMovementSheet = portraitFileName == QStringLiteral("player_male.png")
-                              || portraitFileName == QStringLiteral("player_female.png");
+        loadedMovementSheet = cacheKey == QStringLiteral("player_male.png")
+                              || cacheKey == QStringLiteral("player_female.png");
+    }
+    if (m_portrait.isNull()) {
+        portraitPath = QDir(m_assetsRootPath).filePath(QStringLiteral("animals/%1").arg(cacheKey));
+        m_portrait = QPixmap(portraitPath);
+        // Animal art uses the same 4x4 directional sheet convention. Dialogs
+        // should show one calm front-facing frame, not the full sheet.
+        loadedMovementSheet = !m_portrait.isNull();
     }
 
     if (!m_portrait.isNull()) {
@@ -252,8 +282,8 @@ void DialogSystem::loadPortrait(const QString &portraitFileName)
         const Qt::TransformationMode transform = loadedMovementSheet
                                                      ? Qt::FastTransformation
                                                      : Qt::SmoothTransformation;
-        const QPixmap fitted = m_portrait.scaled(80, 80, Qt::KeepAspectRatio, transform);
-        QPixmap canvas(86, 86);
+        const QPixmap fitted = m_portrait.scaled(94, 94, Qt::KeepAspectRatio, transform);
+        QPixmap canvas(98, 98);
         canvas.fill(Qt::transparent);
         QPainter canvasPainter(&canvas);
         canvasPainter.drawPixmap((canvas.width() - fitted.width()) / 2,
@@ -261,8 +291,9 @@ void DialogSystem::loadPortrait(const QString &portraitFileName)
                                  fitted);
         canvasPainter.end();
         m_portrait = canvas;
+        m_portraitCache.insert(cacheKey, m_portrait);
         qDebug() << "Dialog portrait loaded:" << portraitPath;
     } else {
-        qWarning() << "Dialog portrait missing, using fallback:" << portraitFileName;
+        qWarning() << "Dialog portrait missing, using fallback:" << cacheKey;
     }
 }

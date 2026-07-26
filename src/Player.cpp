@@ -108,6 +108,7 @@ Player::Player()
       m_cameraOffset(0, 0),
       m_direction(Direction::Down),
       m_lastDirection(Direction::Down),
+      m_lastPressedDirection(Direction::Down),
       m_frame(0),
       m_animationTimerMs(0),
       m_stepFrameCounter(0),
@@ -122,6 +123,7 @@ Player::Player()
 void Player::load(const QString &assetsRootPath)
 {
     m_assetsRootPath = assetsRootPath;
+    m_loadedAppearanceKey.clear();
     const QString playerPath = QDir(assetsRootPath).filePath(characterSpriteFile(0));
     const QPixmap loaded = loadCharacterAppearance(assetsRootPath, 0, 0, 0, 0);
 
@@ -133,10 +135,14 @@ void Player::load(const QString &assetsRootPath)
     if (!loaded.isNull() && loaded.width() >= 16 && loaded.height() >= 16) {
         m_spriteSheet = loaded;
         m_hasSpriteSheet = true;
+        m_loadedAppearanceKey = QStringLiteral("%1|0|0|0|0").arg(m_assetsRootPath);
         qDebug() << "Player 4x4 sprite sheet loaded:" << playerPath;
     } else if (!loaded.isNull()) {
         m_singleSprite = trimTransparentBorder(loaded);
         m_hasSingleSprite = !m_singleSprite.isNull();
+        if (m_hasSingleSprite) {
+            m_loadedAppearanceKey = QStringLiteral("%1|0|0|0|0").arg(m_assetsRootPath);
+        }
         qDebug() << "Player single sprite loaded as full-body fallback:" << playerPath;
     } else {
         qWarning() << "Missing assets/characters/player.png. Using generated Nepali character fallback:" << playerPath;
@@ -149,6 +155,7 @@ void Player::resetToSpawn(const TileMap &tileMap)
     m_cameraOffset = QPointF(0, 0);
     m_direction = Direction::Down;
     m_lastDirection = Direction::Down;
+    m_lastPressedDirection = Direction::Down;
     m_frame = 0;
     m_animationTimerMs = 0;
     clearInput();
@@ -170,15 +177,16 @@ void Player::update(int deltaMs, const TileMap &tileMap, const QSize &viewportSi
 
     if (moving) {
         // --- Determine facing direction ---
-        // Use absolute values with a tiny bias so that equal diagonals always
-        // prefer the horizontal axis (left/right), avoiding a flicker between
-        // horizontal and vertical rows on exact 45° input.
+        // When two keyboard axes overlap, face the most recently pressed one.
+        // This keeps a new Down press on the down row instead of briefly
+        // continuing a left/right animation.
         const double absX = std::abs(dir.x());
         const double absY = std::abs(dir.y());
 
         Direction newDirection;
-        if (absX >= absY) {
-            // Horizontal dominant (or equal diagonal → prefer horizontal)
+        if (absX > 0.0 && absY > 0.0) {
+            newDirection = m_lastPressedDirection;
+        } else if (absX >= absY) {
             newDirection = (dir.x() < 0.0) ? Direction::Left : Direction::Right;
         } else {
             // Vertical dominant
@@ -306,10 +314,26 @@ void Player::draw(QPainter &painter, const QPointF &cameraOffset, const QSize &v
 
 void Player::setCustomization(int avatarIndex, int skinToneIndex, int outfitColorIndex, int hairStyleIndex)
 {
-    m_avatarIndex = qBound(0, avatarIndex, 1);
-    m_skinToneIndex = qBound(0, skinToneIndex, 3);
-    m_outfitColorIndex = qBound(0, outfitColorIndex, 3);
-    m_hairStyleIndex = qBound(0, hairStyleIndex, 3);
+    const int boundedAvatar = qBound(0, avatarIndex, 1);
+    const int boundedSkin = qBound(0, skinToneIndex, 3);
+    const int boundedOutfit = qBound(0, outfitColorIndex, 3);
+    const int boundedHair = qBound(0, hairStyleIndex, 3);
+    const QString appearanceKey = QStringLiteral("%1|%2|%3|%4|%5")
+                                      .arg(m_assetsRootPath)
+                                      .arg(boundedAvatar)
+                                      .arg(boundedSkin)
+                                      .arg(boundedOutfit)
+                                      .arg(boundedHair);
+
+    m_avatarIndex = boundedAvatar;
+    m_skinToneIndex = boundedSkin;
+    m_outfitColorIndex = boundedOutfit;
+    m_hairStyleIndex = boundedHair;
+
+    if (appearanceKey == m_loadedAppearanceKey
+        && (m_hasSpriteSheet || m_hasSingleSprite)) {
+        return;
+    }
 
     if (!m_assetsRootPath.isEmpty()) {
         const QPixmap loaded = loadCharacterAppearance(m_assetsRootPath,
@@ -323,10 +347,12 @@ void Player::setCustomization(int avatarIndex, int skinToneIndex, int outfitColo
                 m_spriteSheet = loaded;
                 m_hasSpriteSheet = true;
                 m_hasSingleSprite = false;
+                m_loadedAppearanceKey = appearanceKey;
             } else {
                 m_singleSprite = trimTransparentBorder(loaded);
                 m_hasSingleSprite = !m_singleSprite.isNull();
                 m_hasSpriteSheet = false;
+                m_loadedAppearanceKey = m_hasSingleSprite ? appearanceKey : QString();
             }
         }
     }
@@ -335,6 +361,19 @@ void Player::setCustomization(int avatarIndex, int skinToneIndex, int outfitColo
 void Player::keyPress(int key)
 {
     if (movementKey(key)) {
+        if (!m_pressedKeys.contains(key)) {
+            switch (key) {
+            case Qt::Key_Left:
+            case Qt::Key_A:    m_lastPressedDirection = Direction::Left; break;
+            case Qt::Key_Right:
+            case Qt::Key_D:    m_lastPressedDirection = Direction::Right; break;
+            case Qt::Key_Up:
+            case Qt::Key_W:    m_lastPressedDirection = Direction::Up; break;
+            case Qt::Key_Down:
+            case Qt::Key_S:    m_lastPressedDirection = Direction::Down; break;
+            default: break;
+            }
+        }
         m_pressedKeys.insert(key);
     }
 }
@@ -383,8 +422,16 @@ void Player::attemptMove(const QPointF &delta, const TileMap &tileMap, const QVe
 {
     const auto isBlocked = [&](const QRectF &rect) {
         if (tileMap.collidesWithBlockedTile(rect)) return true;
+        const QRectF currentRect = collisionRect();
         for (const QRectF &blocker : dynamicBlockers) {
-            if (rect.intersects(blocker)) return true;
+            const QRectF nextOverlap = rect.intersected(blocker);
+            if (nextOverlap.isEmpty()) continue;
+            const QRectF currentOverlap = currentRect.intersected(blocker);
+            const qreal nextArea = nextOverlap.width() * nextOverlap.height();
+            const qreal currentArea = currentOverlap.width() * currentOverlap.height();
+            // If a moving actor happens to touch the player, allow movement
+            // that reduces the overlap; only movement deeper into it blocks.
+            if (currentOverlap.isEmpty() || nextArea > currentArea + 0.01) return true;
         }
         return false;
     };

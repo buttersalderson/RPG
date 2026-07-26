@@ -5,9 +5,9 @@
 
 #include "InfiniteProgression.h"
 #include "BossCatalog.h"
+#include "BossHierarchy.h"
 
 #include <QtGlobal>
-#include <cmath>
 
 InfiniteProgression::InfiniteProgression() = default;
 
@@ -23,16 +23,17 @@ BossStats InfiniteProgression::statsForBossNumber(int bossNumber) const
 {
     const int n = qMax(1, bossNumber);
     const BossDefinition boss = bossDefinitionForNumber(n);
+    const BossCombatStats combat = scriptedBossStats(n, boss);
     BossStats stats;
     stats.bossId = boss.scriptedId(n);
     stats.displayName = boss.displayName;
     stats.level = n;
-    stats.maxHp = qRound(80.0 * std::pow(1.15, n - 1) * boss.hpScale);
-    stats.attack = qRound(10.0 * std::pow(1.10, n - 1) * boss.damageScale);
-    stats.defense = qMax(0, n / 4);
-    stats.rewardKarma = 10;
-    stats.bulletCount = boss.attackPatterns.size() + n;
-    stats.bulletSpeed = 2.0 + (0.2 * (n - 1)) + boss.speedBonus;
+    stats.maxHp = combat.maxHp;
+    stats.attack = combat.attack;
+    stats.defense = combat.defense;
+    stats.rewardKarma = combat.rewardKarma;
+    stats.bulletCount = static_cast<int>(boss.attackPatterns.size()) + n;
+    stats.bulletSpeed = combat.projectileSpeed;
     return stats;
 }
 

@@ -52,10 +52,12 @@ private:
     bool m_hasSpriteSheet;
     bool m_hasSingleSprite;
     QString m_assetsRootPath;
+    QString m_loadedAppearanceKey;
     QPointF m_position;
     QPointF m_cameraOffset;
     Direction m_direction;
     Direction m_lastDirection;   // used to reset frame when turning
+    Direction m_lastPressedDirection; // resolves diagonal keyboard input without row flicker
     int m_frame;
     int m_animationTimerMs;
     int m_stepFrameCounter;

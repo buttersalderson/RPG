@@ -5,10 +5,11 @@
 #include <QString>
 
 QString characterSpriteFile(int avatarIndex);
+QString characterOutfitSpriteFile(int avatarIndex, int outfitIndex);
 QPixmap loadCharacterAppearance(const QString &assetsRootPath,
                                 int avatarIndex,
                                 int skinToneIndex,
-                                int outfitColorIndex,
+                                int outfitIndex,
                                 int hairShadeIndex);
 
 #endif // CHARACTERAPPEARANCE_H

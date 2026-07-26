@@ -67,7 +67,6 @@ public:
     bool hasItem(const QString &itemName) const;
     void addItem(const QString &itemName);
     bool removeItem(const QString &itemName);
-    QString removeRandomItem();
 
     void markVisited(const QString &areaName);
     bool hasVisited(const QString &areaName) const;
@@ -119,16 +118,6 @@ public:
     void setEndingType(const QString &ending);
     int newGamePlusCycle() const;
     void beginNewGamePlus();
-    void recordDisasterSurvived(const QString &disasterName);
-    QStringList disastersSurvived() const;
-    int lastDisasterBoss() const;
-    void setLastDisasterBoss(int bossNumber);
-
-    QString activeDisasterName() const;
-    void setActiveDisasterName(const QString &name);
-    QString lastLoreMessage() const;
-    void setLastLoreMessage(const QString &message);
-
 private:
     QString m_playerName;
     int m_avatarIndex;
@@ -163,11 +152,6 @@ private:
     int m_spiritRunsCompleted;
     QString m_endingType;
     int m_newGamePlusCycle;
-    QStringList m_disastersSurvived;
-    int m_lastDisasterBoss;
-    QString m_activeDisasterName;
-    QString m_lastLoreMessage;
-
     QString saveFilePath(const QString &folderPath) const;
     QStringList sortedSetValues(const QSet<QString> &set) const;
 };

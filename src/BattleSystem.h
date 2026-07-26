@@ -10,7 +10,9 @@
 #include "Enemy.h"
 
 #include <QColor>
+#include <QHash>
 #include <QPointF>
+#include <QPixmap>
 #include <QRect>
 #include <QRectF>
 #include <QSet>
@@ -52,6 +54,8 @@ public:
     QString enemyPortraitFile() const;
     int enemyHp() const;
     bool vowGuardActive() const;
+    bool mercyAvailable() const;
+    bool mercySealedByVowGuard() const;
 
     bool consumeHitSoundRequest();
     bool consumeHealSoundRequest();
@@ -101,6 +105,7 @@ private:
 
     GameState &m_state;
     QString m_assetsRootPath;
+    QHash<QString, QPixmap> m_battleBackgrounds;
     Enemy m_enemy;
     Phase m_phase;
     Result m_result;
@@ -143,9 +148,11 @@ private:
     int m_stillnessMs;
     int m_traceSpawnCursor;
     int m_lastAdaptiveSegment;
+    bool m_lowHealthEnrageAnnounced;
 
     void drawTopArea(QPainter &painter, const QSize &viewportSize) const;
     void drawBattleBackdrop(QPainter &painter, const QSize &viewportSize) const;
+    const QPixmap *battleBackground() const;
     void drawDodgeBox(QPainter &painter) const;
     void drawBottomMenu(QPainter &painter, const QSize &viewportSize) const;
     void drawFightBar(QPainter &painter, const QSize &viewportSize) const;
@@ -153,6 +160,7 @@ private:
     void drawParticles(QPainter &painter) const;
 
     QRect battleMenuButtonRect(int index) const;
+    QRect fightTimingBarRect(const QSize &viewportSize) const;
     QRect submenuRowRect(int index, const QSize &viewportSize) const;
     int submenuOptionCount() const;
     QStringList currentActOptions() const;
@@ -162,6 +170,8 @@ private:
     void startEnemyTurn(const QString &message);
     void updateEnemyTurn(int deltaMs);
     int enemyPhase() const;
+    int effectiveEnemyDamage() const;
+    int randomizedBossPattern(int basePattern) const;
     int enemyTurnDurationMs() const;
     QString patternTelegraph(int pattern) const;
     int adaptivePatternForPlayer(int basePattern, int segment) const;

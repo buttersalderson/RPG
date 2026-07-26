@@ -22,6 +22,10 @@ add_executable(GauleyKoByatha
     src/GameState.cpp
     src/BossCatalog.h
     src/BossCatalog.cpp
+    src/BossHierarchy.h
+    src/BossHierarchy.cpp
+    src/DamageSystem.h
+    src/DamageSystem.cpp
     src/TileMap.h
     src/TileMap.cpp
     src/OverworldScene.h
@@ -42,13 +46,33 @@ add_executable(GauleyKoByatha
     src/BattleSystem.cpp
     src/InfiniteProgression.h
     src/InfiniteProgression.cpp
-    src/DisasterSystem.h
-    src/DisasterSystem.cpp
     src/AudioSystem.h
     src/AudioSystem.cpp
 )
 
 target_link_libraries(GauleyKoByatha PRIVATE Qt6::Widgets Qt6::Multimedia)
+
+# Optional report/level-design utility. It renders complete region layouts
+# with start and exit markers without affecting the playable build.
+add_executable(GauleyMapOverview EXCLUDE_FROM_ALL
+    tools/map_overview.cpp
+    src/TileMap.h
+    src/TileMap.cpp
+    src/ProceduralMap.h
+    src/ProceduralMap.cpp
+    src/GameState.h
+    src/GameState.cpp
+    src/BossCatalog.h
+    src/BossCatalog.cpp
+)
+target_include_directories(GauleyMapOverview PRIVATE src)
+target_link_libraries(GauleyMapOverview PRIVATE Qt6::Widgets)
+
+if(MSVC)
+    target_compile_options(GauleyKoByatha PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(GauleyKoByatha PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
@@ -58,6 +82,10 @@ if(BUILD_TESTING)
         src/GameState.cpp
         src/BossCatalog.h
         src/BossCatalog.cpp
+        src/BossHierarchy.h
+        src/BossHierarchy.cpp
+        src/DamageSystem.h
+        src/DamageSystem.cpp
         src/TileMap.h
         src/TileMap.cpp
         src/OverworldScene.h
@@ -76,11 +104,14 @@ if(BUILD_TESTING)
         src/Enemy.cpp
         src/BattleSystem.h
         src/BattleSystem.cpp
-        src/DisasterSystem.h
-        src/DisasterSystem.cpp
     )
     target_include_directories(GauleyKoByathaTests PRIVATE src)
     target_link_libraries(GauleyKoByathaTests PRIVATE Qt6::Widgets)
+    if(MSVC)
+        target_compile_options(GauleyKoByathaTests PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(GauleyKoByathaTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
     target_compile_definitions(GauleyKoByathaTests PRIVATE
         TEST_ASSETS_ROOT="${CMAKE_SOURCE_DIR}/assets"
     )
@@ -97,3 +128,9 @@ add_custom_command(TARGET GauleyKoByatha POST_BUILD
         "${CMAKE_SOURCE_DIR}/assets"
         "$<TARGET_FILE_DIR:GauleyKoByatha>/assets"
 )
+
+# Portable Windows package layout. Qt runtime DLLs are added afterward by
+# tools/package_windows.ps1 using Qt's official deployment utility.
+install(TARGETS GauleyKoByatha RUNTIME DESTINATION .)
+install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets" DESTINATION .)
+install(FILES "${CMAKE_SOURCE_DIR}/README.md" DESTINATION .)

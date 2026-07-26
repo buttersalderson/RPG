@@ -11,6 +11,13 @@
 
 namespace
 {
+int archetypeIndexForNumber(int bossNumber)
+{
+    const int n = qMax(1, bossNumber);
+    if (n <= 12) return qBound(0, (n - 1) / 3, 3);
+    return (4 + n - 13) % 8;
+}
+
 BossDefinition definitionAt(int index)
 {
     switch (index) {
@@ -170,15 +177,9 @@ QString BossDefinition::scriptedId(int bossNumber) const
 BossDefinition bossDefinitionForNumber(int bossNumber)
 {
     const int n = qMax(1, bossNumber);
-    int index = 0;
     int echo = 0;
-    if (n <= 12) {
-        index = qBound(0, (n - 1) / 3, 3);
-    } else {
-        const int endlessOffset = n - 13;
-        index = (4 + endlessOffset) % 8;
-        echo = endlessOffset / 8;
-    }
+    const int index = archetypeIndexForNumber(n);
+    if (n >= 13) echo = (n - 13) / 8;
 
     BossDefinition result = definitionAt(index);
     result.visualVariant = echo;
@@ -188,4 +189,150 @@ BossDefinition bossDefinitionForNumber(int bossNumber)
         result.speedBonus += qMin(0.45, echo * 0.06);
     }
     return result;
+}
+
+QStringList bossPreludeForNumber(int bossNumber)
+{
+    switch (archetypeIndexForNumber(bossNumber)) {
+    case 0:
+        return {
+            QStringLiteral("Before Dorje Bell Village had a name, travelers left rice beneath these pines so the forest would guide them home."),
+            QStringLiteral("When the Long Monsoon washed the offerings away, Bhulu kept the abandoned promise and wore its loneliness as a smiling mask."),
+            QStringLiteral("Now the trickster demands proof that people remember more than fear.")
+        };
+    case 1:
+        return {
+            QStringLiteral("Setok once ran beside the salt caravans, carrying lost voices through passes no human could cross alone."),
+            QStringLiteral("The Long Monsoon buried the old cairns, and every unanswered rescue call sharpened the spirit's grief into a gale."),
+            QStringLiteral("He circles you now, waiting to learn whether you will stand with the stranded or save only yourself.")
+        };
+    case 2:
+        return {
+            QStringLiteral("Lemlema taught the Crowroot clans a song whose rhythm kept people together when the forest paths disappeared."),
+            QStringLiteral("Generations repeated the melody but forgot its final vow: no voice survives by drowning out another."),
+            QStringLiteral("The Leaf Dancer raises bead and blade, asking whether you can listen while danger is still moving.")
+        };
+    case 3:
+        return {
+            QStringLiteral("Kiri rang the first Memory Bell when the mountain villages promised to share fire through every winter."),
+            QStringLiteral("As those promises weakened, the guardian accepted the Long Monsoon's trial and sealed the summit beneath ice."),
+            QStringLiteral("Four restored vows echo behind you. Kiri will now judge what your victories have taught them to mean.")
+        };
+    case 4:
+        return {
+            QStringLiteral("Khyaak was once entrusted with carrying a single shrine flame between worlds."),
+            QStringLiteral("Nobody returned to claim it, so the imp fed the flame with jokes, stolen coal, and a century of pretending not to care."),
+            QStringLiteral("The ember flares as you approach. Khyaak would rather burn the road than be abandoned again.")
+        };
+    case 5:
+        return {
+            QStringLiteral("Pahiro formed from the stones of a pilgrim road left unrepaired after a landslide."),
+            QStringLiteral("Every traveler stepped around the ruin until the forgotten road learned to mistake neglect for hatred."),
+            QStringLiteral("A stone heart beats beneath the rubble, terrified that rebuilding is only another word for breaking.")
+        };
+    case 6:
+        return {
+            QStringLiteral("Kaalo gathered the shadows cast by every promise people made and quietly refused to keep."),
+            QStringLiteral("The crow carried that darkness so villages could wake without remembering their shame."),
+            QStringLiteral("Now the burden has grown heavier than its wings, and Kaalo tests whether you will reclaim even one shadow.")
+        };
+    default:
+        return {
+            QStringLiteral("Simsime was the first winter breath to cross the veil when the Spirit Realm opened."),
+            QStringLiteral("It watched generations hurry through grief or freeze inside it, never learning when to move and when to remain still."),
+            QStringLiteral("The wraith draws one final breath. Your answer must be given through patience, motion, and choice.")
+        };
+    }
+}
+
+QStringList bossEpilogueForNumber(int bossNumber, bool spared)
+{
+    const int index = archetypeIndexForNumber(bossNumber);
+    if (spared) {
+        switch (index) {
+        case 0:
+            return {
+                QStringLiteral("Bhulu lifts the smiling mask. Beneath it is not a monster, but the tired face of a guide who waited too long."),
+                QStringLiteral("The trickster returns the first bell-note and leaves a bowl of rice beneath the oldest pine.")
+            };
+        case 1:
+            return {
+                QStringLiteral("Setok stops circling and listens as the restored cairns answer one another across the ridge."),
+                QStringLiteral("The wolf spirit runs ahead, carrying news of an open pass to every traveler still sheltering below.")
+            };
+        case 2:
+            return {
+                QStringLiteral("Lemlema lowers every blade and invites your heartbeat into the missing final measure."),
+                QStringLiteral("The completed Crowroot song spreads through the forest, and paths hidden for years begin to remember their names.")
+            };
+        case 3:
+            return {
+                QStringLiteral("Kiri places one enormous hand over the Memory Bell and hears all four restored vows ringing together."),
+                QStringLiteral("The summit storm becomes gentle snow. The guardian opens the Spirit Realm as an ally rather than a jailer.")
+            };
+        case 4:
+            return {
+                QStringLiteral("Khyaak admits the stolen flame was never stolen; it was simply forgotten."),
+                QStringLiteral("The imp returns it to the shrine, then keeps one harmless spark as proof that someone finally came back.")
+            };
+        case 5:
+            return {
+                QStringLiteral("You rebuild a small cairn instead of striking the exposed stone heart."),
+                QStringLiteral("Pahiro settles beside the Echo Route, becoming a landmark that will guide rather than obstruct future travelers.")
+            };
+        case 6:
+            return {
+                QStringLiteral("You accept the bright feather and name one promise you still intend to keep."),
+                QStringLiteral("Kaalo releases the stolen shadows. Dawn reaches the road without asking the crow to carry its darkness alone.")
+            };
+        default:
+            return {
+                QStringLiteral("You wait through the cold until Simsime no longer mistakes stillness for surrender."),
+                QStringLiteral("The empty hood exhales into quiet snowfall, leaving a warm scarf folded beside the open path.")
+            };
+        }
+    }
+
+    switch (index) {
+    case 0:
+        return {
+            QStringLiteral("Bhulu's mask splits before the face beneath it can be seen."),
+            QStringLiteral("The first bell-note escapes through the crack, but the pines keep the trickster's unanswered story.")
+        };
+    case 1:
+        return {
+            QStringLiteral("Setok's gale collapses into a silence deeper than snow."),
+            QStringLiteral("The pass opens, though distant travelers will never know who once carried their voices home.")
+        };
+    case 2:
+        return {
+            QStringLiteral("Lemlema's beads scatter, each one sounding a fragment of the unfinished song."),
+            QStringLiteral("The forest reveals its road, but the missing final vow can no longer be taught—only guessed.")
+        };
+    case 3:
+        return {
+            QStringLiteral("Kiri falls beside the Memory Bell, and a final fracture runs through its restored bronze."),
+            QStringLiteral("The storm ends by force. The Spirit Realm opens beneath a sky that remembers exactly how you arrived.")
+        };
+    case 4:
+        return {
+            QStringLiteral("The shrine flame gutters as Khyaak disappears into its own smoke."),
+            QStringLiteral("You recover the ember, but it no longer laughs when the dark closes around it.")
+        };
+    case 5:
+        return {
+            QStringLiteral("Pahiro breaks apart, opening the road beneath a rain of silent stones."),
+            QStringLiteral("No cairn marks what happened here; future travelers will only wonder why the mountain feels afraid.")
+        };
+    case 6:
+        return {
+            QStringLiteral("Kaalo's red eye closes, and every stolen shadow rushes home at once."),
+            QStringLiteral("The road brightens, but the people beyond the veil wake carrying burdens they no longer know how to name.")
+        };
+    default:
+        return {
+            QStringLiteral("Simsime's hood collapses before the last breath can escape."),
+            QStringLiteral("The frost clears from the road, leaving no witness to explain why the dawn feels colder.")
+        };
+    }
 }

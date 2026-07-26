@@ -15,10 +15,12 @@ AudioSystem::AudioSystem()
     : m_currentTrack(MusicTrack::None),
       m_targetTrack(MusicTrack::None),
       m_fadeMs(0),
-      m_fadingOut(false)
+      m_fadingOut(false),
+      m_musicVolume(0.70),
+      m_sfxVolume(0.75)
 {
     m_musicPlayer.setAudioOutput(&m_musicOutput);
-    m_musicOutput.setVolume(0.7);
+    m_musicOutput.setVolume(static_cast<float>(m_musicVolume));
     m_musicPlayer.setLoops(QMediaPlayer::Infinite);
 }
 
@@ -39,14 +41,14 @@ void AudioSystem::update(int deltaMs)
     m_fadeMs += deltaMs;
     const double t = qMin(1.0, m_fadeMs / 1000.0);
     if (m_fadingOut) {
-        m_musicOutput.setVolume(0.7 * (1.0 - t));
+        m_musicOutput.setVolume(static_cast<float>(m_musicVolume * (1.0 - t)));
         if (t >= 1.0) {
             switchToTrack(m_targetTrack);
             m_fadeMs = 0;
             m_fadingOut = false;
         }
     } else {
-        m_musicOutput.setVolume(0.7 * t);
+        m_musicOutput.setVolume(static_cast<float>(m_musicVolume * t));
         if (t >= 1.0) {
             m_currentTrack = m_targetTrack;
             m_targetTrack = MusicTrack::None;
@@ -71,6 +73,26 @@ void AudioSystem::stopMusic()
     m_targetTrack = MusicTrack::None;
 }
 
+void AudioSystem::setMusicVolume(double volume)
+{
+    m_musicVolume = qBound(0.0, volume, 1.0);
+    if (m_targetTrack == MusicTrack::None && !m_fadingOut) {
+        m_musicOutput.setVolume(static_cast<float>(m_musicVolume));
+    }
+}
+
+void AudioSystem::setSfxVolume(double volume)
+{
+    m_sfxVolume = qBound(0.0, volume, 1.0);
+    m_step.setVolume(static_cast<float>(0.18 * m_sfxVolume));
+    m_hit.setVolume(static_cast<float>(0.45 * m_sfxVolume));
+    m_bell.setVolume(static_cast<float>(0.28 * m_sfxVolume));
+    m_heal.setVolume(static_cast<float>(0.45 * m_sfxVolume));
+}
+
+double AudioSystem::musicVolume() const { return m_musicVolume; }
+double AudioSystem::sfxVolume() const { return m_sfxVolume; }
+
 void AudioSystem::playStep() { if (m_step.isLoaded()) m_step.play(); }
 void AudioSystem::playHit() { if (m_hit.isLoaded()) m_hit.play(); }
 void AudioSystem::playBell() { if (m_bell.isLoaded()) m_bell.play(); }
@@ -80,7 +102,7 @@ void AudioSystem::fadeTo(MusicTrack track)
 {
     if (track == m_targetTrack) return;
     if (track == m_currentTrack && m_targetTrack == MusicTrack::None) {
-        m_musicOutput.setVolume(0.7);
+        m_musicOutput.setVolume(static_cast<float>(m_musicVolume));
         return;
     }
     m_targetTrack = track;
@@ -125,6 +147,6 @@ void AudioSystem::loadSfx(QSoundEffect &effect, const QString &fileName, double 
         return;
     }
     effect.setSource(QUrl::fromLocalFile(path));
-    effect.setVolume(static_cast<float>(volume));
+    effect.setVolume(static_cast<float>(volume * m_sfxVolume));
     qDebug() << "SFX loaded:" << path;
 }

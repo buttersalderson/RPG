@@ -4,6 +4,7 @@
 #include <QPoint>
 #include <QPointF>
 #include <QPixmap>
+#include <QRect>
 #include <QRectF>
 #include <QString>
 #include <QVector>
@@ -29,20 +30,25 @@ public:
     bool isGrounded() const;
     QString displayName() const;
     QString interactionLine() const;
+    QString portraitFile() const;
 
 private:
     Kind m_kind;
     QPointF m_position;
     QVector<QPoint> m_route;
     int m_routeIndex;
+    int m_routeDirection;
     int m_waitTimerMs;
     int m_phaseMs;
+    int m_walkAnimationMs;
     bool m_moving;
     bool m_facingRight;
     int m_directionRow;
     QPixmap m_spriteSheet;
+    QVector<QRect> m_frameBounds;
 
     double speedPixelsPerSecond() const;
+    QRectF collisionRectAt(const QPointF &position) const;
 };
 
 #endif // AMBIENTANIMAL_H

@@ -38,5 +38,7 @@ struct BossDefinition
 };
 
 BossDefinition bossDefinitionForNumber(int bossNumber);
+QStringList bossPreludeForNumber(int bossNumber);
+QStringList bossEpilogueForNumber(int bossNumber, bool spared);
 
 #endif // BOSSCATALOG_H

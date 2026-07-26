@@ -11,7 +11,6 @@
 #include "AudioSystem.h"
 #include "BattleSystem.h"
 #include "DialogSystem.h"
-#include "DisasterSystem.h"
 #include "GameState.h"
 #include "InfiniteProgression.h"
 #include "OverworldScene.h"
@@ -50,9 +49,11 @@ private:
     enum class SceneMode
     {
         MainMenu,
+        NewGameConfirmation,
         CharacterCreator,
         Overworld,
         Battle,
+        BossOutro,
         GameOver,
         Settings
     };
@@ -75,7 +76,6 @@ private:
 
     GameState m_gameState;
     InfiniteProgression m_progression;
-    DisasterSystem m_disasterSystem;
     OverworldScene m_overworldScene;
     BattleSystem m_battleSystem;
     DialogSystem m_dialogSystem;
@@ -89,8 +89,19 @@ private:
     int m_uiAnimationMs;
     int m_menuIndex;
     int m_settingsIndex;
+    int m_musicVolumePercent;
+    int m_sfxVolumePercent;
     int m_gameOverIndex;
+    int m_newGameConfirmIndex;
+    int m_bossOutroMs;
+    int m_bossOutroBossNumber;
+    int m_bossOutroChapter;
     int m_damageShakeMs;
+    bool m_bossOutroSpared;
+    QString m_bossOutroName;
+    QString m_bossOutroResultLine;
+    QPixmap m_bossOutroBackground;
+    QString m_existingProgressSummary;
     bool m_pendingBattleScripted;
     bool m_pendingDungeonMiniboss;
     bool m_questJournalOpen;
@@ -114,20 +125,23 @@ private:
 
     void drawGameWorld(QPainter &painter);
     void drawMainMenu(QPainter &painter);
+    void drawNewGameConfirmation(QPainter &painter);
     void drawCharacterCreator(QPainter &painter);
     void drawSettings(QPainter &painter);
     void drawGameOver(QPainter &painter);
+    void drawBossOutro(QPainter &painter);
     void drawDayNightTint(QPainter &painter);
     void drawFade(QPainter &painter);
-    void drawDamageShake(QPainter &painter);
     void drawQuestJournal(QPainter &painter);
     void drawMapTravelClouds(QPainter &painter);
     void drawMenuBackground(QPainter &painter, bool darkOverlay);
     void drawCharacterPreview(QPainter &painter, const QRect &rect, int avatarIndex, int skinIndex, int outfitIndex, int hairIndex);
     void drawPanel(QPainter &painter, const QRect &rect, int alpha = 210);
-    void drawMenuButton(QPainter &painter, const QRect &rect, const QString &text, bool selected, const QString &subText = QString());
+    void drawMenuButton(QPainter &painter, const QRect &rect, const QString &text, bool selected,
+                        const QString &subText = QString(), int titlePointSize = -1);
 
     void startNewGame();
+    void applyNewGameConfirmation();
     void startNewGamePlus();
     void continueGame();
     void openCharacterCreatorForNewGame();
@@ -137,6 +151,8 @@ private:
     void finishTransitionSwitch();
     void requestBattle(bool scriptedBossBattle, bool dungeonMinibossBattle = false);
     void finishBattleIfNeeded();
+    void beginBossOutro();
+    void finishBossOutro();
     void returnToOverworldAfterBattle();
     void goToGameOver();
     void continueFromCurrentArea();
@@ -154,9 +170,12 @@ private:
 
     void handleMouseAt(const QPoint &gamePoint, bool clicked);
     QRect mainMenuButtonRect(int index) const;
+    QRect newGameConfirmButtonRect(int index) const;
     QRect creatorRowRect(int index) const;
+    QRect settingsRowRect(int index) const;
     QRect settingsBackButtonRect() const;
     QRect gameOverButtonRect(int index) const;
+    void adjustSelectedSetting(int delta);
 };
 
 #endif // GAMEWIDGET_H

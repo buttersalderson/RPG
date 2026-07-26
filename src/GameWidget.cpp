@@ -26,12 +26,15 @@
 #include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 #include <QPixmap>
 #include <QPointF>
 #include <QPolygon>
 #include <QRadialGradient>
 #include <QScreen>
+#include <QSettings>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QVector>
 #include <QMap>
@@ -75,6 +78,18 @@ QStringList hairNames()
     };
 }
 
+QString bossBackgroundFile(const QString &idPrefix)
+{
+    if (idPrefix.startsWith(QStringLiteral("bhulu"))) return QStringLiteral("bhulu_forest.png");
+    if (idPrefix.startsWith(QStringLiteral("setok"))) return QStringLiteral("setok_gale_pass.png");
+    if (idPrefix.startsWith(QStringLiteral("lemlema"))) return QStringLiteral("lemlema_crowroot_shrine.png");
+    if (idPrefix.startsWith(QStringLiteral("kiri"))) return QStringLiteral("kiri_memory_peak.png");
+    if (idPrefix.startsWith(QStringLiteral("khyaak"))) return QStringLiteral("khyaak_ember_cavern.png");
+    if (idPrefix.startsWith(QStringLiteral("pahiro"))) return QStringLiteral("pahiro_stone_chamber.png");
+    if (idPrefix.startsWith(QStringLiteral("kaalo"))) return QStringLiteral("kaalo_shadow_sanctuary.png");
+    return QStringLiteral("simsime_frozen_sanctuary.png");
+}
+
 QFont soulFont(int pointSize, int weight = QFont::Normal, double tracking = 0.0)
 {
     QFont font(QStringLiteral("Cinzel"), pointSize, weight);
@@ -82,6 +97,15 @@ QFont soulFont(int pointSize, int weight = QFont::Normal, double tracking = 0.0)
     font.setStyleStrategy(QFont::PreferAntialias);
     if (tracking != 0.0) font.setLetterSpacing(QFont::AbsoluteSpacing, tracking);
     return font;
+}
+
+QString writableSaveFolder()
+{
+    const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (!appData.isEmpty() && QDir().mkpath(appData)) return appData;
+    // Portable/development fallback. Installed builds normally use AppData so
+    // saving does not depend on write permission beside the executable.
+    return QCoreApplication::applicationDirPath();
 }
 
 void drawParchmentSheet(QPainter &painter, const QRect &rect)
@@ -126,8 +150,8 @@ void drawParchmentSheet(QPainter &painter, const QRect &rect)
 GameWidget::GameWidget(QWidget *parent)
     : QWidget(parent),
       m_assetsRootPath(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("assets"))),
-      m_saveFolderPath(QCoreApplication::applicationDirPath()),
-      m_overworldScene(m_gameState, m_disasterSystem),
+      m_saveFolderPath(writableSaveFolder()),
+      m_overworldScene(m_gameState),
       m_battleSystem(m_gameState),
       m_sceneMode(SceneMode::MainMenu),
       m_transitionTarget(SceneMode::MainMenu),
@@ -137,8 +161,15 @@ GameWidget::GameWidget(QWidget *parent)
       m_uiAnimationMs(0),
       m_menuIndex(0),
       m_settingsIndex(0),
+      m_musicVolumePercent(70),
+      m_sfxVolumePercent(75),
       m_gameOverIndex(0),
+      m_newGameConfirmIndex(0),
+      m_bossOutroMs(0),
+      m_bossOutroBossNumber(1),
+      m_bossOutroChapter(1),
       m_damageShakeMs(0),
+      m_bossOutroSpared(false),
       m_pendingBattleScripted(false),
       m_pendingDungeonMiniboss(false),
       m_questJournalOpen(false),
@@ -158,8 +189,24 @@ GameWidget::GameWidget(QWidget *parent)
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent, true);
 
+    // Preserve journeys from portable builds that stored their save beside
+    // the executable. Copy once; never overwrite a newer AppData save.
+    const QString legacySave = QDir(QCoreApplication::applicationDirPath())
+                                   .filePath(QStringLiteral("world_remembers.json"));
+    const QString currentSave = QDir(m_saveFolderPath).filePath(QStringLiteral("world_remembers.json"));
+    if (QFileInfo(legacySave).absoluteFilePath() != QFileInfo(currentSave).absoluteFilePath()
+        && QFile::exists(legacySave) && !QFile::exists(currentSave)
+        && !QFile::copy(legacySave, currentSave)) {
+        qWarning() << "Could not migrate legacy save to" << currentSave;
+    }
+
     loadMenuBackground();
 
+    QSettings preferences;
+    m_musicVolumePercent = qBound(0, preferences.value(QStringLiteral("audio/musicPercent"), 70).toInt(), 100);
+    m_sfxVolumePercent = qBound(0, preferences.value(QStringLiteral("audio/sfxPercent"), 75).toInt(), 100);
+    m_audioSystem.setMusicVolume(m_musicVolumePercent / 100.0);
+    m_audioSystem.setSfxVolume(m_sfxVolumePercent / 100.0);
     m_overworldScene.load(m_assetsRootPath);
     m_battleSystem.load(m_assetsRootPath);
     m_dialogSystem.load(m_assetsRootPath);
@@ -169,13 +216,6 @@ GameWidget::GameWidget(QWidget *parent)
     connect(&m_timer, &QTimer::timeout, this, &GameWidget::tick);
     m_elapsedTimer.start();
     m_timer.start(16);
-
-    // Start in fullscreen after the top-level window has finished opening.
-    QTimer::singleShot(0, this, [this]() {
-        if (QWidget *top = window()) {
-            top->showFullScreen();
-        }
-    });
 }
 
 void GameWidget::paintEvent(QPaintEvent *event)
@@ -259,14 +299,46 @@ void GameWidget::keyPressEvent(QKeyEvent *event)
         return;
     }
 
+    if (m_sceneMode == SceneMode::NewGameConfirmation) {
+        if (key == Qt::Key_Up || key == Qt::Key_W || key == Qt::Key_Down || key == Qt::Key_S) {
+            m_newGameConfirmIndex = 1 - m_newGameConfirmIndex;
+        } else if (key == Qt::Key_Escape) {
+            m_newGameConfirmIndex = 0;
+            m_sceneMode = SceneMode::MainMenu;
+        } else if (key == Qt::Key_Z || key == Qt::Key_Return || key == Qt::Key_Enter) {
+            applyNewGameConfirmation();
+        }
+        return;
+    }
+
     if (m_sceneMode == SceneMode::CharacterCreator) {
         handleCharacterCreatorKey(event);
         return;
     }
 
     if (m_sceneMode == SceneMode::Settings) {
-        if (key == Qt::Key_Escape || key == Qt::Key_Z || key == Qt::Key_Return || key == Qt::Key_Enter) {
+        if (key == Qt::Key_Escape) {
             m_sceneMode = SceneMode::MainMenu;
+        } else if (key == Qt::Key_Up || key == Qt::Key_W) {
+            m_settingsIndex = (m_settingsIndex + 2) % 3;
+        } else if (key == Qt::Key_Down || key == Qt::Key_S) {
+            m_settingsIndex = (m_settingsIndex + 1) % 3;
+        } else if (key == Qt::Key_Left || key == Qt::Key_A) {
+            adjustSelectedSetting(-10);
+        } else if (key == Qt::Key_Right || key == Qt::Key_D) {
+            adjustSelectedSetting(10);
+        } else if (key == Qt::Key_Z || key == Qt::Key_Return || key == Qt::Key_Enter) {
+            if (m_settingsIndex == 2) m_sceneMode = SceneMode::MainMenu;
+            else adjustSelectedSetting(10);
+        }
+        return;
+    }
+
+    if (m_sceneMode == SceneMode::BossOutro) {
+        if (m_bossOutroMs >= 900
+            && (key == Qt::Key_Z || key == Qt::Key_Return || key == Qt::Key_Enter
+                || key == Qt::Key_Space)) {
+            finishBossOutro();
         }
         return;
     }
@@ -407,10 +479,14 @@ void GameWidget::updateSystems(int deltaMs)
         } else if (m_sceneMode == SceneMode::Battle) {
             m_battleSystem.update(deltaMs);
             finishBattleIfNeeded();
+        } else if (m_sceneMode == SceneMode::BossOutro) {
+            m_bossOutroMs += deltaMs;
+            if (m_bossOutroMs >= 6500) finishBossOutro();
         }
     }
 
     if (m_sceneMode != SceneMode::MainMenu &&
+        m_sceneMode != SceneMode::NewGameConfirmation &&
         m_sceneMode != SceneMode::CharacterCreator &&
         m_sceneMode != SceneMode::GameOver &&
         m_gameState.isPlayerDefeated()) {
@@ -424,13 +500,17 @@ void GameWidget::drawGameWorld(QPainter &painter)
 {
     const QSize gameSize(WindowWidth, WindowHeight);
 
+    painter.save();
+    int shakeOffset = 0;
     if (m_damageShakeMs > 0) {
-        const int offset = (m_damageShakeMs / 40) % 2 == 0 ? 3 : -3;
-        painter.translate(offset, 0);
+        shakeOffset += (m_damageShakeMs / 40) % 2 == 0 ? 3 : -3;
     }
+    painter.translate(shakeOffset, 0);
 
     if (m_sceneMode == SceneMode::MainMenu) {
         drawMainMenu(painter);
+    } else if (m_sceneMode == SceneMode::NewGameConfirmation) {
+        drawNewGameConfirmation(painter);
     } else if (m_sceneMode == SceneMode::CharacterCreator) {
         drawCharacterCreator(painter);
     } else if (m_sceneMode == SceneMode::Settings) {
@@ -440,15 +520,20 @@ void GameWidget::drawGameWorld(QPainter &painter)
         if (!m_overworldScene.isInsideTemple() && !m_overworldScene.isInsideDungeon()
             && !m_overworldScene.isInsideBossSanctum()) {
             drawDayNightTint(painter);
-            m_disasterSystem.drawOverlay(painter, gameSize);
         }
         if (m_questJournalOpen) drawQuestJournal(painter);
     } else if (m_sceneMode == SceneMode::Battle) {
         m_battleSystem.draw(painter, gameSize);
+    } else if (m_sceneMode == SceneMode::BossOutro) {
+        drawBossOutro(painter);
     } else if (m_sceneMode == SceneMode::GameOver) {
         drawGameOver(painter);
     }
 
+    painter.restore();
+
+    // Dialog, travel, and fade overlays stay anchored to the viewport even
+    // while the world shakes from an impact or earthquake.
     m_dialogSystem.draw(painter, gameSize);
     drawMapTravelClouds(painter);
     drawFade(painter);
@@ -819,7 +904,8 @@ void GameWidget::drawPanel(QPainter &painter, const QRect &rect, int alpha)
     painter.restore();
 }
 
-void GameWidget::drawMenuButton(QPainter &painter, const QRect &rect, const QString &text, bool selected, const QString &subText)
+void GameWidget::drawMenuButton(QPainter &painter, const QRect &rect, const QString &text, bool selected,
+                                const QString &subText, int titlePointSize)
 {
     painter.save();
     painter.setRenderHint(QPainter::Antialiasing, true);
@@ -863,7 +949,8 @@ void GameWidget::drawMenuButton(QPainter &painter, const QRect &rect, const QStr
     painter.drawPolygon(rightDiamond);
 
     painter.setPen(selected ? QColor(255, 237, 193) : QColor(226, 224, 218));
-    painter.setFont(soulFont(subText.isEmpty() ? 19 : 17, QFont::DemiBold, selected ? 0.8 : 0.35));
+    const int resolvedTitleSize = titlePointSize > 0 ? titlePointSize : (subText.isEmpty() ? 19 : 17);
+    painter.setFont(soulFont(resolvedTitleSize, QFont::DemiBold, selected ? 0.8 : 0.35));
     painter.drawText(subText.isEmpty() ? rect : rect.adjusted(0, 2, 0, -13), Qt::AlignCenter, text);
 
     if (!subText.isEmpty()) {
@@ -939,6 +1026,49 @@ void GameWidget::drawMainMenu(QPainter &painter)
     painter.setFont(QFont(QStringLiteral("Arial"), 9, QFont::Bold));
     painter.drawText(QRect(0, 558, WindowWidth, 20), Qt::AlignCenter,
                      QStringLiteral("W/S or arrows: Choose     Z/Enter: Select     F11: Fullscreen     F10: Window"));
+}
+
+void GameWidget::drawNewGameConfirmation(QPainter &painter)
+{
+    drawMenuBackground(painter, true);
+    painter.fillRect(QRect(0, 0, WindowWidth, WindowHeight), QColor(24, 5, 7, 125));
+
+    const QRect panel(120, 82, WindowWidth - 240, 430);
+    drawPanel(painter, panel, 235);
+
+    painter.setPen(QColor(255, 113, 105));
+    painter.setFont(soulFont(29, QFont::Bold, 1.5));
+    painter.drawText(QRect(145, 112, WindowWidth - 290, 48), Qt::AlignCenter,
+                     QStringLiteral("START A NEW GAME?"));
+
+    painter.setPen(QColor(246, 238, 218));
+    painter.setFont(QFont(QStringLiteral("Arial"), 15, QFont::Bold));
+    painter.drawText(QRect(165, 174, WindowWidth - 330, 58),
+                     Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
+                     QStringLiteral("A previous journey already exists. Do you want to lose all previous progress?"));
+
+    painter.setPen(QColor(218, 188, 130));
+    painter.setFont(QFont(QStringLiteral("Arial"), 11));
+    painter.drawText(QRect(170, 244, WindowWidth - 340, 42),
+                     Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
+                     m_existingProgressSummary);
+
+    painter.setPen(QColor(225, 176, 132));
+    painter.setFont(QFont(QStringLiteral("Arial"), 10, QFont::Bold));
+    painter.drawText(QRect(155, 294, WindowWidth - 310, 28), Qt::AlignCenter,
+                     QStringLiteral("This cannot be undone after the new journey is saved."));
+
+    drawMenuButton(painter, newGameConfirmButtonRect(0),
+                   QStringLiteral("Keep Existing Progress"), m_newGameConfirmIndex == 0,
+                   QStringLiteral("return safely to the main menu"), 15);
+    drawMenuButton(painter, newGameConfirmButtonRect(1),
+                   QStringLiteral("Erase Progress and Start Over"), m_newGameConfirmIndex == 1,
+                   QStringLiteral("continue to character creation"), 14);
+
+    painter.setPen(QColor(185, 183, 174));
+    painter.setFont(QFont(QStringLiteral("Arial"), 9, QFont::Bold));
+    painter.drawText(QRect(0, 475, WindowWidth, 20), Qt::AlignCenter,
+                     QStringLiteral("W/S or arrows: Choose     Z/Enter: Confirm     Esc: Keep Progress"));
 }
 
 void GameWidget::drawCharacterPreview(QPainter &painter, const QRect &rect, int avatarIndex, int skinIndex, int outfitIndex, int hairIndex)
@@ -1036,7 +1166,7 @@ void GameWidget::drawCharacterCreator(QPainter &painter)
         QStringLiteral("Name: %1").arg(shownName),
         QStringLiteral("Avatar: < %1 >").arg(avatarNames().at(qBound(0, m_creatorAvatarIndex, static_cast<int>(avatarNames().size()) - 1))),
         QStringLiteral("Skin tone: < %1 >").arg(skinNames().at(qBound(0, m_creatorSkinIndex, static_cast<int>(skinNames().size()) - 1))),
-        QStringLiteral("Clothes: < %1 >").arg(outfitNames().at(qBound(0, m_creatorOutfitIndex, static_cast<int>(outfitNames().size()) - 1))),
+        QStringLiteral("Outfit: < %1 >").arg(outfitNames().at(qBound(0, m_creatorOutfitIndex, static_cast<int>(outfitNames().size()) - 1))),
         QStringLiteral("Hair shade: < %1 >").arg(hairNames().at(qBound(0, m_creatorHairIndex, static_cast<int>(hairNames().size()) - 1))),
         QStringLiteral("Begin Journey"),
         QStringLiteral("Back to Main Menu")
@@ -1045,14 +1175,17 @@ void GameWidget::drawCharacterCreator(QPainter &painter)
         QStringLiteral("type letters, Backspace deletes"),
         QStringLiteral("choose your base character"),
         QStringLiteral("Left/Right or mouse changes skin tone"),
-        QStringLiteral("Left/Right or mouse changes outfit color"),
+        QStringLiteral("Left/Right loads a different clothing PNG"),
         QStringLiteral("Left/Right or mouse changes hair shade"),
         QStringLiteral("save character and start game"),
         QStringLiteral("return without starting")
     };
 
     for (int i = 0; i < rowTexts.size(); ++i) {
-        drawMenuButton(painter, creatorRowRect(i), rowTexts.at(i), i == m_creatorIndex, rowHelp.at(i));
+        // Creator labels can include long localized outfit/avatar names. Keep
+        // them inside the ornaments and above their help line at 800x600.
+        drawMenuButton(painter, creatorRowRect(i), rowTexts.at(i), i == m_creatorIndex,
+                       rowHelp.at(i), 14);
     }
 
     painter.setPen(QColor(240, 236, 220));
@@ -1065,31 +1198,56 @@ void GameWidget::drawSettings(QPainter &painter)
 {
     drawMenuBackground(painter, true);
 
-    const QRect panel(120, 86, WindowWidth - 240, 410);
+    const QRect panel(120, 64, WindowWidth - 240, 472);
     drawPanel(painter, panel, 218);
 
     painter.setPen(QColor(255, 245, 215));
-    painter.setFont(QFont(QStringLiteral("Arial"), 28, QFont::Bold));
-    painter.drawText(QRect(0, 115, WindowWidth, 50), Qt::AlignCenter, QStringLiteral("Settings / Controls"));
+    painter.setFont(soulFont(24, QFont::DemiBold, 0.7));
+    painter.drawText(QRect(0, 84, WindowWidth, 42), Qt::AlignCenter, QStringLiteral("Settings"));
 
-    painter.setFont(QFont(QStringLiteral("Arial"), 13));
-    painter.setPen(QColor(230, 234, 230));
-    painter.drawText(QRect(155, 185, WindowWidth - 310, 210),
+    const auto drawVolume = [&](int index, const QString &label, int percent) {
+        const QRect row = settingsRowRect(index);
+        const bool selected = m_settingsIndex == index;
+        painter.setBrush(selected ? QColor(74, 53, 31, 232) : QColor(11, 14, 21, 220));
+        painter.setPen(QPen(selected ? QColor(246, 185, 82) : QColor(115, 101, 80), selected ? 2 : 1));
+        painter.drawRoundedRect(row, 8, 8);
+        painter.setFont(soulFont(12, QFont::DemiBold));
+        painter.setPen(selected ? QColor(255, 235, 185) : QColor(224, 225, 220));
+        painter.drawText(QRect(row.left() + 16, row.top() + 4, 160, 24),
+                         Qt::AlignLeft | Qt::AlignVCenter, label);
+        painter.setFont(QFont(QStringLiteral("Arial"), 9, QFont::Bold));
+        painter.drawText(QRect(row.right() - 82, row.top() + 4, 64, 24),
+                         Qt::AlignRight | Qt::AlignVCenter,
+                         percent == 0 ? QStringLiteral("MUTED") : QStringLiteral("%1%").arg(percent));
+        const QRect meter(row.left() + 176, row.top() + 31, row.width() - 210, 9);
+        painter.fillRect(meter, QColor(4, 6, 10, 230));
+        for (int i = 0; i < 10; ++i) {
+            const QRect segment(meter.left() + i * meter.width() / 10 + 1, meter.top() + 1,
+                                meter.width() / 10 - 3, meter.height() - 2);
+            painter.fillRect(segment, i * 10 < percent
+                                         ? QColor(229, 159 + i * 3, 66)
+                                         : QColor(53, 57, 65));
+        }
+        painter.setFont(QFont(QStringLiteral("Arial"), 8));
+        painter.setPen(QColor(165, 169, 173));
+        painter.drawText(QRect(row.left() + 16, row.bottom() - 17, 150, 14),
+                         Qt::AlignLeft, QStringLiteral("A / D or ← / →"));
+    };
+    drawVolume(0, QStringLiteral("Music volume"), m_musicVolumePercent);
+    drawVolume(1, QStringLiteral("Effects volume"), m_sfxVolumePercent);
+
+    painter.setPen(QColor(220, 224, 222));
+    painter.setFont(QFont(QStringLiteral("Arial"), 9));
+    painter.drawText(QRect(155, 276, WindowWidth - 310, 124),
                      Qt::AlignLeft | Qt::TextWordWrap,
-                     QStringLiteral("Move: WASD or Arrow Keys\n"
-                                    "Talk / Confirm: Z, Enter, or E\n"
-                                    "Quest Journal: Q\n"
-                                    "Careful movement: Hold Shift\n"
-                                    "Close / Menu: Esc\n"
-                                    "Fullscreen: F11 or Alt+Enter\n"
-                                    "Small window: F10\n\n"
-                                    "Battle: Left/Right chooses an action; WASD dodges attacks.\n"
-                                    "Regional side quests unlock battle utilities on keys 1-4.\n"
-                                    "Shrine Warrior, Shaman, and Guardian ranks strengthen those utilities.\n"
-                                    "Guardians remain sealed until their region's preparation quest is complete.\n"
-                                    "Progress auto-saves after major choices and map changes."));
+                     QStringLiteral("EXPLORE   WASD / Arrows: move    Shift: careful step    Z / E: interact    Q: journal\n"
+                                    "BATTLE    Left/Right: action    Z/Enter: confirm    WASD: dodge    Shift: focus\n"
+                                    "UTILITY   1 Wind Step    2 Thread Ward    3 Hearth Prayer    4 Spirit Sight\n"
+                                    "DISPLAY   F11 or Alt+Enter: fullscreen    F10: small window\n\n"
+                                    "Progress auto-saves after major choices, battles, and map changes."));
 
-    drawMenuButton(painter, settingsBackButtonRect(), QStringLiteral("Back"), true, QStringLiteral("Z / Enter / Esc / Mouse"));
+    drawMenuButton(painter, settingsBackButtonRect(), QStringLiteral("Back"),
+                   m_settingsIndex == 2, QStringLiteral("Z / Enter / Esc / Mouse"));
 }
 
 void GameWidget::drawGameOver(QPainter &painter)
@@ -1101,20 +1259,131 @@ void GameWidget::drawGameOver(QPainter &painter)
     drawPanel(painter, panel, 225);
 
     painter.setPen(QColor(255, 95, 105));
-    painter.setFont(QFont(QStringLiteral("Nirmala UI"), 34, QFont::Bold));
-    painter.drawText(QRect(0, 135, WindowWidth, 60), Qt::AlignCenter, QStringLiteral("तपाईं थलिनु भयो..."));
+    painter.setFont(soulFont(42, QFont::Bold, 4.0));
+    painter.drawText(QRect(0, 130, WindowWidth, 65), Qt::AlignCenter, QStringLiteral("DEAD"));
 
     painter.setPen(Qt::white);
     painter.setFont(QFont(QStringLiteral("Arial"), 14));
-    painter.drawText(QRect(0, 198, WindowWidth, 30), Qt::AlignCenter, QStringLiteral("You have fallen, but the village remembers."));
+    painter.drawText(QRect(0, 198, WindowWidth, 30), Qt::AlignCenter,
+                     QStringLiteral("You have fallen. The last checkpoint still remembers you."));
+    painter.setPen(QColor(218, 188, 130));
+    painter.setFont(QFont(QStringLiteral("Arial"), 11));
+    painter.drawText(QRect(0, 232, WindowWidth, 24), Qt::AlignCenter,
+                     QStringLiteral("Checkpoint: %1").arg(m_gameState.currentAreaName()));
 
     const QStringList options{
-        QStringLiteral("Continue from current area"),
+        QStringLiteral("Restart from recent checkpoint"),
         QStringLiteral("Quit to main menu")
     };
 
     for (int i = 0; i < options.size(); ++i) {
-        drawMenuButton(painter, gameOverButtonRect(i), options.at(i), i == m_gameOverIndex);
+        drawMenuButton(painter, gameOverButtonRect(i), options.at(i), i == m_gameOverIndex,
+                       QString(), 14);
+    }
+}
+
+void GameWidget::drawBossOutro(QPainter &painter)
+{
+    const BossDefinition boss = bossDefinitionForNumber(m_bossOutroBossNumber);
+    const QColor accent = boss.accentColor;
+    const double seconds = m_bossOutroMs / 1000.0;
+    const int revealAlpha = qBound(0, m_bossOutroMs * 255 / 700, 255);
+
+    if (!m_bossOutroBackground.isNull()) {
+        painter.drawPixmap(QRect(0, 0, WindowWidth, WindowHeight), m_bossOutroBackground,
+                           m_bossOutroBackground.rect());
+        QLinearGradient memoryShade(0, 0, 0, WindowHeight);
+        memoryShade.setColorAt(0.0, QColor(3, 7, 18, 130));
+        memoryShade.setColorAt(0.48, QColor(accent.red() / 8, accent.green() / 8,
+                                            accent.blue() / 7, 164));
+        memoryShade.setColorAt(1.0, QColor(2, 3, 9, 238));
+        painter.fillRect(QRect(0, 0, WindowWidth, WindowHeight), memoryShade);
+    } else {
+        QLinearGradient sky(0, 0, 0, WindowHeight);
+        sky.setColorAt(0.0, QColor(7, 11, 29));
+        sky.setColorAt(0.55, QColor(accent.red() / 5, accent.green() / 5, accent.blue() / 4));
+        sky.setColorAt(1.0, QColor(4, 5, 12));
+        painter.fillRect(QRect(0, 0, WindowWidth, WindowHeight), sky);
+
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(8, 10, 18, 235));
+        painter.drawPolygon(QPolygon()
+                            << QPoint(0, 470) << QPoint(125, 315) << QPoint(232, 418)
+                            << QPoint(390, 245) << QPoint(535, 405) << QPoint(655, 300)
+                            << QPoint(800, 465) << QPoint(800, 600) << QPoint(0, 600));
+    }
+
+    const QPointF bellCenter(400.0, 228.0);
+    painter.save();
+    painter.setOpacity(revealAlpha / 255.0);
+    for (int i = 0; i < 32; ++i) {
+        const double angle = i * 0.73 + seconds * (0.18 + (i % 4) * 0.035);
+        const double radius = 78.0 + (i * 29 % 190) + 8.0 * qSin(seconds * 1.7 + i);
+        const QPointF mote(bellCenter.x() + qCos(angle) * radius,
+                           bellCenter.y() + qSin(angle) * radius * 0.55);
+        QColor glow = accent.lighter(120 + (i % 4) * 15);
+        glow.setAlpha(75 + (i % 5) * 24);
+        painter.setBrush(glow);
+        painter.drawEllipse(mote, 2.0 + (i % 3), 2.0 + (i % 3));
+    }
+
+    const double pulse = 4.0 * qSin(seconds * 3.2);
+    for (int ring = 0; ring < 3; ++ring) {
+        QColor ringColor = accent;
+        ringColor.setAlpha(135 - ring * 38);
+        painter.setBrush(Qt::NoBrush);
+        painter.setPen(QPen(ringColor, ring == 0 ? 3.0 : 1.5));
+        const double radius = 55.0 + ring * 18.0 + pulse;
+        painter.drawEllipse(bellCenter, radius, radius);
+    }
+
+    QLinearGradient bellMetal(QPointF(360, 170), QPointF(445, 292));
+    bellMetal.setColorAt(0.0, QColor(255, 235, 150));
+    bellMetal.setColorAt(0.45, accent.lighter(145));
+    bellMetal.setColorAt(1.0, QColor(113, 69, 31));
+    painter.setPen(QPen(QColor(255, 235, 170), 3));
+    painter.setBrush(bellMetal);
+    QPainterPath bell;
+    bell.moveTo(386, 174);
+    bell.quadTo(400, 158, 414, 174);
+    bell.lineTo(420, 190);
+    bell.quadTo(438, 211, 443, 260);
+    bell.quadTo(400, 279, 357, 260);
+    bell.quadTo(362, 211, 380, 190);
+    bell.closeSubpath();
+    painter.drawPath(bell);
+    painter.setBrush(QColor(255, 220, 115));
+    painter.drawEllipse(QPointF(400, 274), 9, 12);
+    painter.restore();
+
+    const QString chapterTitle = m_bossOutroChapter >= 5
+        ? QStringLiteral("SPIRIT REALM VICTORY")
+        : QStringLiteral("CHAPTER %1 COMPLETE").arg(m_bossOutroChapter);
+    painter.setPen(QColor(244, 224, 172, revealAlpha));
+    painter.setFont(soulFont(13, QFont::Bold, 3.0));
+    painter.drawText(QRect(0, 320, WindowWidth, 26), Qt::AlignCenter, chapterTitle);
+
+    painter.setPen(QColor(accent.red(), accent.green(), accent.blue(), revealAlpha));
+    painter.setFont(soulFont(27, QFont::Bold, 1.2));
+    painter.drawText(QRect(70, 350, WindowWidth - 140, 50), Qt::AlignCenter,
+                     m_bossOutroSpared ? QStringLiteral("SPIRIT SPARED")
+                                       : QStringLiteral("GUARDIAN DEFEATED"));
+
+    painter.setPen(QColor(245, 245, 238, revealAlpha));
+    painter.setFont(QFont(QStringLiteral("Arial"), 15, QFont::Bold));
+    painter.drawText(QRect(80, 401, WindowWidth - 160, 30), Qt::AlignCenter, m_bossOutroName);
+    painter.setPen(QColor(220, 215, 198, revealAlpha));
+    painter.setFont(QFont(QStringLiteral("Arial"), 11));
+    painter.drawText(QRect(125, 438, WindowWidth - 250, 54),
+                     Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
+                     m_bossOutroResultLine);
+
+    if (m_bossOutroMs >= 900) {
+        const int promptAlpha = 150 + qRound(75.0 * (0.5 + 0.5 * qSin(seconds * 4.0)));
+        painter.setPen(QColor(245, 215, 135, promptAlpha));
+        painter.setFont(soulFont(10, QFont::Bold, 1.5));
+        painter.drawText(QRect(0, 532, WindowWidth, 28), Qt::AlignCenter,
+                         QStringLiteral("PRESS Z / ENTER TO CONTINUE THE STORY"));
     }
 }
 
@@ -1142,13 +1411,36 @@ void GameWidget::drawFade(QPainter &painter)
     painter.fillRect(QRect(0, 0, WindowWidth, WindowHeight), QColor(0, 0, 0, static_cast<int>(alpha * 255.0)));
 }
 
-void GameWidget::drawDamageShake(QPainter &painter)
-{
-    Q_UNUSED(painter);
-}
-
 void GameWidget::startNewGame()
 {
+    const QString savePath = QDir(m_saveFolderPath).filePath(QStringLiteral("world_remembers.json"));
+    if (!qEnvironmentVariableIsSet("GAULEY_CAPTURE_PATH") && QFile::exists(savePath)) {
+        GameState savedJourney;
+        if (savedJourney.loadWorldMemory(m_saveFolderPath)) {
+            m_existingProgressSummary =
+                QStringLiteral("Saved journey: %1 — %2 — Guardian %3")
+                    .arg(savedJourney.playerName(), savedJourney.currentAreaName())
+                    .arg(savedJourney.bossNumber());
+        } else {
+            m_existingProgressSummary =
+                QStringLiteral("An existing save file was found. Keeping it is recommended because it could not be read.");
+        }
+        m_newGameConfirmIndex = 0;
+        m_sceneMode = SceneMode::NewGameConfirmation;
+        return;
+    }
+    openCharacterCreatorForNewGame();
+}
+
+void GameWidget::applyNewGameConfirmation()
+{
+    if (m_newGameConfirmIndex == 0) {
+        m_menuIndex = 0;
+        m_sceneMode = SceneMode::MainMenu;
+        return;
+    }
+
+    m_newGameConfirmIndex = 0;
     openCharacterCreatorForNewGame();
 }
 
@@ -1227,11 +1519,61 @@ void GameWidget::applyCharacterCreatorAndStart()
         if (ok && captureArea >= 1 && captureArea <= 5) {
             m_gameState.setBossNumber((captureArea - 1) * 3 + 1);
         }
+        const int captureBoss = qEnvironmentVariableIntValue("GAULEY_CAPTURE_BOSS", &ok);
+        if (ok && captureBoss >= 1) {
+            m_gameState.setBossNumber(captureBoss);
+        }
+        if (qEnvironmentVariable("GAULEY_CAPTURE_SCENE").compare(
+                QStringLiteral("boss"), Qt::CaseInsensitive) == 0
+            && m_gameState.currentAreaNumber() <= 4) {
+            const QStringList regionalVows{
+                QStringLiteral("area1_temple_offering"),
+                QStringLiteral("area2_repair_shrine"),
+                QStringLiteral("area3_investigate_spirit"),
+                QStringLiteral("area4_rescue_pilgrim")
+            };
+            m_gameState.completeSideQuest(regionalVows.at(m_gameState.currentAreaNumber() - 1));
+        }
     }
     m_overworldScene.reloadAreaFromState();
     saveMemory();
     m_audioSystem.fadeToOverworld();
     startTransition(SceneMode::Overworld);
+    const QString captureScene = qEnvironmentVariable("GAULEY_CAPTURE_SCENE");
+    const bool captureBoss = captureScene.compare(QStringLiteral("boss"), Qt::CaseInsensitive) == 0;
+    const bool captureMiniboss = captureScene.compare(QStringLiteral("miniboss"), Qt::CaseInsensitive) == 0;
+    const bool captureEncounter = captureScene.compare(QStringLiteral("encounter"), Qt::CaseInsensitive) == 0;
+    const bool captureOutro = captureScene.compare(QStringLiteral("outro"), Qt::CaseInsensitive) == 0;
+    const bool captureGameOver = captureScene.compare(QStringLiteral("gameover"), Qt::CaseInsensitive) == 0;
+    if (captureGameOver) {
+        m_gameState.setPlayerHp(0);
+        startTransition(SceneMode::GameOver);
+        return;
+    }
+    if (captureOutro) {
+        const BossDefinition boss = bossDefinitionForNumber(m_gameState.bossNumber());
+        m_bossOutroMs = 0;
+        m_bossOutroBossNumber = m_gameState.bossNumber();
+        m_bossOutroChapter = m_gameState.currentAreaNumber();
+        m_bossOutroName = boss.displayName;
+        m_bossOutroResultLine = boss.spareDialog;
+        m_bossOutroSpared = true;
+        m_bossOutroBackground = QPixmap(
+            QDir(m_assetsRootPath).filePath(QStringLiteral("battle/backgrounds/%1")
+                                                .arg(bossBackgroundFile(boss.idPrefix))));
+        startTransition(SceneMode::BossOutro);
+        return;
+    }
+    if (captureBoss || captureMiniboss || captureEncounter) {
+        // Report/visual-QA capture only: enter the requested real encounter
+        // after the overworld transition settles. Normal play never sets this.
+        QTimer::singleShot(520, this, [this]() {
+            const QString scene = qEnvironmentVariable("GAULEY_CAPTURE_SCENE");
+            requestBattle(scene.compare(QStringLiteral("boss"), Qt::CaseInsensitive) == 0,
+                          scene.compare(QStringLiteral("miniboss"), Qt::CaseInsensitive) == 0);
+        });
+        return;
+    }
     if (qEnvironmentVariable("GAULEY_CAPTURE_DIALOG_NPC").compare(QStringLiteral("Kaji"), Qt::CaseInsensitive) == 0) {
         m_dialogSystem.startDialog(
             QStringLiteral("Kaji"),
@@ -1239,16 +1581,18 @@ void GameWidget::applyCharacterCreatorAndStart()
             QStringLiteral("player_male.png"));
         return;
     }
+    // Let the player arrive, observe, and choose whom to trust. The previous
+    // opening had Maya explain the entire mythology before the village had a
+    // chance to feel like a real place.
     m_dialogSystem.startDialog(
-        QStringLiteral("Grandmother Maya"),
+        QStringLiteral("Dorje Bell Village"),
         QStringList{
-            QStringLiteral("%1, come sit close. This damp wind gets into the bones, hai? Have some chiya while I tell you why the bell has gone quiet.")
+            QStringLiteral("After three days beneath monsoon clouds, %1 reaches a village of wet stone lanes, smoking kitchens, and prayer flags heavy with rain.")
                 .arg(m_gameState.playerName()),
-            QStringLiteral("In these hills, four villages made four promises: share food, give shelter, speak truth, and never leave a traveler lost on the road."),
-            QStringLiteral("Then the Long Monsoon came. Paths broke, families scattered, and little by little we forgot. The Memory Bell cracked; the guardians believed we had abandoned them."),
-            QStringLiteral("Put those promises right before you enter their sanctums. Fight if you must, show mercy if you can—but listen first, la?")
+            QStringLiteral("The evening bell should be sounding. Instead, one cracked note rolls down from the pine ridge, and every conversation pauses for a breath."),
+            QStringLiteral("Nobody rushes to explain it. Walk the village, listen to the people at work, and begin with whoever seems willing to talk.")
         },
-        QStringLiteral("grandmother_maya.png"));
+        QString());
 }
 
 void GameWidget::continueGame()
@@ -1377,10 +1721,17 @@ void GameWidget::finishTransitionSwitch()
         m_battleSystem.startBattle(m_pendingBattleScripted, m_pendingDungeonMiniboss);
         m_audioSystem.fadeToBattle(m_pendingBattleScripted || m_pendingDungeonMiniboss);
     }
+
+    if (m_sceneMode == SceneMode::BossOutro) {
+        m_audioSystem.fadeToOverworld();
+    }
 }
 
 void GameWidget::requestBattle(bool scriptedBossBattle, bool dungeonMinibossBattle)
 {
+    // This is the combat checkpoint. Reloading it after defeat restores
+    // inventory and world choices from before the first enemy attack.
+    saveMemory();
     m_pendingBattleScripted = scriptedBossBattle;
     m_pendingDungeonMiniboss = dungeonMinibossBattle;
     startTransition(SceneMode::Battle);
@@ -1397,14 +1748,53 @@ void GameWidget::finishBattleIfNeeded()
         return;
     }
 
+    if (m_pendingBattleScripted
+        && (m_battleSystem.result() == BattleSystem::Result::Killed
+            || m_battleSystem.result() == BattleSystem::Result::Spared)) {
+        beginBossOutro();
+        return;
+    }
+
     if (!m_battleSystem.resultDialog().isEmpty()) {
         m_dialogSystem.startDialog(m_battleSystem.enemyName(),
                                    QStringList{m_battleSystem.resultDialog()},
                                    m_battleSystem.enemyPortraitFile());
     }
 
-    saveMemory();
     returnToOverworldAfterBattle();
+    // resumeAfterBattle applies chapter endings, Spirit Realm blessings,
+    // dungeon rewards, and guardian-clear state. Persist after those changes
+    // so closing the game during the result dialog cannot lose the reward or
+    // leave New Game+ permanently locked.
+    saveMemory();
+}
+
+void GameWidget::beginBossOutro()
+{
+    m_bossOutroMs = 0;
+    m_bossOutroBossNumber = m_gameState.bossNumber();
+    m_bossOutroChapter = m_gameState.currentAreaNumber();
+    m_bossOutroName = m_battleSystem.enemyName();
+    m_bossOutroResultLine = m_battleSystem.resultDialog();
+    m_bossOutroSpared = m_battleSystem.result() == BattleSystem::Result::Spared;
+    const BossDefinition boss = bossDefinitionForNumber(m_bossOutroBossNumber);
+    m_bossOutroBackground = QPixmap(
+        QDir(m_assetsRootPath).filePath(QStringLiteral("battle/backgrounds/%1")
+                                            .arg(bossBackgroundFile(boss.idPrefix))));
+
+    // Resolve rewards and queue the existing chapter-specific story before
+    // showing the interlude, then checkpoint the completed victory.
+    m_overworldScene.resumeAfterBattle(true, false, m_bossOutroSpared);
+    m_pendingBattleScripted = false;
+    m_pendingDungeonMiniboss = false;
+    saveMemory();
+    startTransition(SceneMode::BossOutro);
+}
+
+void GameWidget::finishBossOutro()
+{
+    if (m_transitionPhase != TransitionPhase::None) return;
+    startTransition(SceneMode::Overworld);
 }
 
 void GameWidget::returnToOverworldAfterBattle()
@@ -1414,7 +1804,8 @@ void GameWidget::returnToOverworldAfterBattle()
         (result == BattleSystem::Result::Killed || result == BattleSystem::Result::Spared);
     const bool dungeonMinibossDefeated = m_pendingDungeonMiniboss &&
         (result == BattleSystem::Result::Killed || result == BattleSystem::Result::Spared);
-    m_overworldScene.resumeAfterBattle(bossDefeated, dungeonMinibossDefeated);
+    m_overworldScene.resumeAfterBattle(bossDefeated, dungeonMinibossDefeated,
+                                       result == BattleSystem::Result::Spared);
     m_pendingBattleScripted = false;
     m_pendingDungeonMiniboss = false;
     startTransition(SceneMode::Overworld);
@@ -1431,9 +1822,19 @@ void GameWidget::goToGameOver()
 
 void GameWidget::continueFromCurrentArea()
 {
+    // Discard battle-time damage and consumed items by restoring the save made
+    // immediately before combat. If no file is available (for example during
+    // a visual test capture), safely fall back to the current in-memory state.
+    const bool restored = !qEnvironmentVariableIsSet("GAULEY_CAPTURE_PATH")
+        && m_gameState.loadWorldMemory(m_saveFolderPath);
     m_overworldScene.resetTransientState();
     m_gameState.setPlayerHp(m_gameState.playerMaxHp());
-    m_overworldScene.resetPlayerToCurrentAreaStart();
+    if (restored) {
+        m_overworldScene.reloadAreaFromState();
+        syncCreatorFromState();
+    } else {
+        m_overworldScene.resetPlayerToCurrentAreaStart();
+    }
     saveMemory();
     m_audioSystem.fadeToOverworld();
     startTransition(SceneMode::Overworld);
@@ -1486,14 +1887,12 @@ void GameWidget::playQueuedSounds()
         m_audioSystem.playBell();
     }
     const bool battleHit = m_battleSystem.consumeHitSoundRequest();
-    const bool disasterHit = m_disasterSystem.consumeDamageSoundRequest();
-    if (battleHit || disasterHit) {
+    if (battleHit) {
         m_audioSystem.playHit();
         m_damageShakeMs = 500;
     }
     const bool battleHeal = m_battleSystem.consumeHealSoundRequest();
-    const bool disasterReward = m_disasterSystem.consumeRewardSoundRequest();
-    if (battleHeal || disasterReward) {
+    if (battleHeal) {
         m_audioSystem.playHeal();
     }
 }
@@ -1579,6 +1978,11 @@ QRect GameWidget::mainMenuButtonRect(int index) const
     return QRect(265, 214 + index * 54, 270, 44);
 }
 
+QRect GameWidget::newGameConfirmButtonRect(int index) const
+{
+    return QRect(WindowWidth / 2 - 205, 334 + index * 68, 410, 52);
+}
+
 QRect GameWidget::creatorRowRect(int index) const
 {
     const QRect rightPanel(372, 122, 386, 400);
@@ -1590,7 +1994,31 @@ QRect GameWidget::creatorRowRect(int index) const
 
 QRect GameWidget::settingsBackButtonRect() const
 {
-    return QRect(WindowWidth / 2 - 120, 420, 240, 45);
+    return QRect(WindowWidth / 2 - 120, 458, 240, 45);
+}
+
+QRect GameWidget::settingsRowRect(int index) const
+{
+    if (index == 0) return QRect(174, 134, 452, 56);
+    if (index == 1) return QRect(174, 202, 452, 56);
+    return settingsBackButtonRect();
+}
+
+void GameWidget::adjustSelectedSetting(int delta)
+{
+    if (m_settingsIndex == 0) {
+        m_musicVolumePercent = qBound(0, m_musicVolumePercent + delta, 100);
+        m_audioSystem.setMusicVolume(m_musicVolumePercent / 100.0);
+    } else if (m_settingsIndex == 1) {
+        m_sfxVolumePercent = qBound(0, m_sfxVolumePercent + delta, 100);
+        m_audioSystem.setSfxVolume(m_sfxVolumePercent / 100.0);
+        if (delta > 0 && m_sfxVolumePercent > 0) m_audioSystem.playBell();
+    } else {
+        return;
+    }
+    QSettings preferences;
+    preferences.setValue(QStringLiteral("audio/musicPercent"), m_musicVolumePercent);
+    preferences.setValue(QStringLiteral("audio/sfxPercent"), m_sfxVolumePercent);
 }
 
 QRect GameWidget::gameOverButtonRect(int index) const
@@ -1637,6 +2065,15 @@ void GameWidget::handleMouseAt(const QPoint &gamePoint, bool clicked)
                 break;
             }
         }
+    } else if (m_sceneMode == SceneMode::NewGameConfirmation) {
+        for (int i = 0; i < 2; ++i) {
+            if (newGameConfirmButtonRect(i).contains(gamePoint)) {
+                hoveringButton = true;
+                m_newGameConfirmIndex = i;
+                if (clicked) applyNewGameConfirmation();
+                break;
+            }
+        }
     } else if (m_sceneMode == SceneMode::CharacterCreator) {
         for (int i = 0; i < 7; ++i) {
             if (creatorRowRect(i).contains(gamePoint)) {
@@ -1661,10 +2098,18 @@ void GameWidget::handleMouseAt(const QPoint &gamePoint, bool clicked)
             }
         }
     } else if (m_sceneMode == SceneMode::Settings) {
-        if (settingsBackButtonRect().contains(gamePoint)) {
-            hoveringButton = true;
-            if (clicked) {
-                m_sceneMode = SceneMode::MainMenu;
+        for (int i = 0; i < 3; ++i) {
+            if (settingsRowRect(i).contains(gamePoint)) {
+                hoveringButton = true;
+                m_settingsIndex = i;
+                if (clicked) {
+                    if (i == 2) {
+                        m_sceneMode = SceneMode::MainMenu;
+                    } else {
+                        adjustSelectedSetting(gamePoint.x() < settingsRowRect(i).center().x() ? -10 : 10);
+                    }
+                }
+                break;
             }
         }
     } else if (m_sceneMode == SceneMode::GameOver) {
@@ -1681,6 +2126,11 @@ void GameWidget::handleMouseAt(const QPoint &gamePoint, bool clicked)
                 }
                 break;
             }
+        }
+    } else if (m_sceneMode == SceneMode::BossOutro) {
+        if (m_bossOutroMs >= 900) {
+            hoveringButton = true;
+            if (clicked) finishBossOutro();
         }
     } else if (m_sceneMode == SceneMode::Overworld) {
         if (!m_questJournalOpen && clicked) {

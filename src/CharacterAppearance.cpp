@@ -3,6 +3,7 @@
 #include <QColor>
 #include <QDir>
 #include <QImage>
+#include <QStringList>
 #include <QVector>
 #include <QtGlobal>
 
@@ -13,15 +14,6 @@ QColor skinColor(int index)
     static const QVector<QColor> colors{
         QColor(218, 154, 96), QColor(184, 116, 69),
         QColor(139, 82, 49), QColor(235, 187, 139)
-    };
-    return colors.at(qBound(0, index, colors.size() - 1));
-}
-
-QColor outfitColor(int index)
-{
-    static const QVector<QColor> colors{
-        QColor(226, 154, 43), QColor(45, 132, 78),
-        QColor(55, 111, 183), QColor(185, 48, 57)
     };
     return colors.at(qBound(0, index, colors.size() - 1));
 }
@@ -55,21 +47,41 @@ QString characterSpriteFile(int avatarIndex)
                             : QStringLiteral("characters/player_male.png");
 }
 
+QString characterOutfitSpriteFile(int avatarIndex, int outfitIndex)
+{
+    static const QStringList maleOutfits{
+        QStringLiteral("characters/outfits/male_marigold_daura.png"),
+        QStringLiteral("characters/outfits/male_forest_patuka.png"),
+        QStringLiteral("characters/outfits/male_himal_blue.png"),
+        QStringLiteral("characters/outfits/male_festival_red.png")
+    };
+    static const QStringList femaleOutfits{
+        QStringLiteral("characters/outfits/female_marigold_daura.png"),
+        QStringLiteral("characters/outfits/female_forest_patuka.png"),
+        QStringLiteral("characters/outfits/female_himal_blue.png"),
+        QStringLiteral("characters/outfits/female_festival_red.png")
+    };
+    const QStringList &outfits = avatarIndex == 1 ? femaleOutfits : maleOutfits;
+    return outfits.at(qBound(0, outfitIndex, outfits.size() - 1));
+}
+
 QPixmap loadCharacterAppearance(const QString &assetsRootPath,
                                 int avatarIndex,
                                 int skinToneIndex,
-                                int outfitColorIndex,
+                                int outfitIndex,
                                 int hairShadeIndex)
 {
-    const QString path = QDir(assetsRootPath).filePath(characterSpriteFile(avatarIndex));
+    const QString path = QDir(assetsRootPath).filePath(characterOutfitSpriteFile(avatarIndex, outfitIndex));
     QImage image(path);
+    // Older or partially copied installations still get a usable character.
+    // Current builds package all eight outfit sheets and never reach this path.
+    if (image.isNull()) image.load(QDir(assetsRootPath).filePath(characterSpriteFile(avatarIndex)));
     if (image.isNull()) {
         return QPixmap();
     }
 
     image = image.convertToFormat(QImage::Format_ARGB32);
     const QColor skin = skinColor(skinToneIndex);
-    const QColor outfit = outfitColor(outfitColorIndex);
     const QColor hair = hairColor(hairShadeIndex);
 
     for (int y = 0; y < image.height(); ++y) {
@@ -85,17 +97,17 @@ QPixmap loadCharacterAppearance(const QString &assetsRootPath,
             const int high = qMax(red, qMax(green, blue));
             const int low = qMin(red, qMin(green, blue));
 
-            const bool skinPixel = red >= 105 && green >= 52 && red - green >= 18 &&
-                                   green - blue >= 7 && green * 100 >= red * 42;
-            const bool redAccent = red >= 80 && red > green * 5 / 4 && red > blue * 6 / 5 &&
-                                   !skinPixel;
+            // Keep warm marigold cloth, leather, and gold embroidery out of
+            // the skin mask. The old broad warm-color test recolored clothing
+            // along with the face and hands.
+            const bool skinPixel = red >= 105 && green >= 52 && blue >= 35
+                                   && red - green >= 18 && green - blue >= 7
+                                   && green - blue <= 80 && green * 100 >= red * 42;
             const bool hairPixel = upperFrame && high >= 24 && high <= 112 &&
                                    high - low <= 55 && red >= blue;
 
             if (skinPixel) {
                 line[x] = shadedTint(pixel, skin, 0.58);
-            } else if (redAccent) {
-                line[x] = shadedTint(pixel, outfit, 0.82);
             } else if (hairPixel) {
                 line[x] = shadedTint(pixel, hair, 0.34);
             }

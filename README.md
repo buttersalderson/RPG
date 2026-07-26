@@ -11,7 +11,9 @@ The project is a work in progress.
 - Villagers with routines, localized conversations, side quests, and persistent world memory.
 - Animated dogs, horses, cows, chickens, birds, goats, and yaks.
 - Choice-driven battles with FIGHT, ACT, ITEM, and MERCY actions.
-- Karma, upgrades, relics, disasters, blessings, and multiple ending states.
+- Eight original pixel-art boss arenas with animated weather, embers, shadows, spirit effects, precision strike timing, and readable dodge telegraphs.
+- Persistent music and effects volume controls with keyboard and mouse support.
+- Karma, upgrades, relics, blessings, and multiple ending states.
 - Fullscreen 4:3 presentation with keyboard and mouse support.
 
 ## Requirements
@@ -38,12 +40,26 @@ ctest --test-dir build --output-on-failure
 
 CMake copies the complete `assets` directory beside the executable after each build.
 
+### Portable Windows package
+
+From PowerShell, create a release folder and ZIP containing the game, assets,
+Qt libraries, multimedia plugins, and MinGW runtime:
+
+```powershell
+.\tools\package_windows.ps1
+```
+
+The playable package is written to `dist/GauleyKoByatha-Windows-x64/` and
+`dist/GauleyKoByatha-Windows-x64.zip`. Run `GauleyKoByatha.exe` inside the
+extracted folder; Qt does not need to be installed on the player's computer.
+
 ## Controls
 
 | Action | Keys |
 | --- | --- |
 | Move | WASD or arrow keys |
-| Interact / confirm | Z or Enter |
+| Interact | Z, E, or Enter |
+| Confirm menus | Z or Enter |
 | Quest journal | Q |
 | Cancel / menu | Escape |
 | Toggle fullscreen | F11 or Alt+Enter |
