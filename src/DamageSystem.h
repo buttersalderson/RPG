@@ -31,6 +31,12 @@ public:
                                   int phase,
                                   int reductionPercent,
                                   double vulnerabilityBonus = 0.0);
+    static DamageResult scriptedBossHazardHit(int attackerPower,
+                                              double hazardScale,
+                                              int phase,
+                                              int reductionPercent,
+                                              int playerMaxHp,
+                                              double vulnerabilityBonus = 0.0);
 };
 
 #endif // DAMAGESYSTEM_H

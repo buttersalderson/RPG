@@ -46,8 +46,6 @@ add_executable(GauleyKoByatha
     src/BattleSystem.cpp
     src/InfiniteProgression.h
     src/InfiniteProgression.cpp
-    src/DisasterSystem.h
-    src/DisasterSystem.cpp
     src/AudioSystem.h
     src/AudioSystem.cpp
 )
@@ -90,8 +88,6 @@ if(BUILD_TESTING)
         src/Enemy.cpp
         src/BattleSystem.h
         src/BattleSystem.cpp
-        src/DisasterSystem.h
-        src/DisasterSystem.cpp
     )
     target_include_directories(GauleyKoByathaTests PRIVATE src)
     target_link_libraries(GauleyKoByathaTests PRIVATE Qt6::Widgets)

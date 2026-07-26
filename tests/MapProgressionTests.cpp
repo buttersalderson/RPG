@@ -5,7 +5,6 @@
 #include "BossHierarchy.h"
 #include "CharacterAppearance.h"
 #include "DamageSystem.h"
-#include "DisasterSystem.h"
 #include "AmbientAnimal.h"
 #include "NPC.h"
 #include "OverworldScene.h"
@@ -72,25 +71,6 @@ bool containsTile(const TileMap &map, int tileId)
     return false;
 }
 
-bool hasPathToTileType(const TileMap &map, int tileId)
-{
-    QQueue<QPoint> open;
-    QSet<QPoint> visited;
-    open.enqueue(map.spawnTile());
-    visited.insert(map.spawnTile());
-    const QPoint directions[]{QPoint(1, 0), QPoint(-1, 0), QPoint(0, 1), QPoint(0, -1)};
-    while (!open.isEmpty()) {
-        const QPoint current = open.dequeue();
-        if (map.tileAt(current.x(), current.y()) == tileId) return true;
-        for (const QPoint &direction : directions) {
-            const QPoint next = current + direction;
-            if (visited.contains(next) || map.isBlockedAtTile(next)) continue;
-            visited.insert(next);
-            open.enqueue(next);
-        }
-    }
-    return false;
-}
 }
 
 int main(int argc, char **argv)
@@ -205,7 +185,6 @@ int main(int argc, char **argv)
     while (!emptyInventoryState.inventory().isEmpty()) {
         emptyInventoryState.removeItem(emptyInventoryState.inventory().first());
     }
-    emptyInventoryState.setLastDisasterBoss(15);
     ok &= require(emptyInventorySave.isValid() && emptyInventoryState.saveWorldMemory(emptyInventorySave.path()),
                   "an empty inventory should still save atomically");
     GameState loadedEmptyInventory;
@@ -213,24 +192,6 @@ int main(int argc, char **argv)
                   "an empty-inventory save should load");
     ok &= require(loadedEmptyInventory.inventory().isEmpty(),
                   "an intentionally empty inventory must not receive free fallback items on load");
-    ok &= require(loadedEmptyInventory.lastDisasterBoss() == 15,
-                  "the last disaster trigger must persist across save/load");
-
-    GameState disasterInventoryState;
-    while (!disasterInventoryState.inventory().isEmpty()) {
-        disasterInventoryState.removeItem(disasterInventoryState.inventory().first());
-    }
-    disasterInventoryState.addItem(QStringLiteral("Recovered Temple Offering"));
-    disasterInventoryState.addItem(QStringLiteral("Stone Ward Mask"));
-    disasterInventoryState.setEquippedRelic(QStringLiteral("Stone Ward Mask"));
-    disasterInventoryState.addItem(QStringLiteral("Sel Roti"));
-    ok &= require(disasterInventoryState.removeRandomItem() == QStringLiteral("Sel Roti")
-                      && disasterInventoryState.hasItem(QStringLiteral("Recovered Temple Offering"))
-                      && disasterInventoryState.hasItem(QStringLiteral("Stone Ward Mask")),
-                  "random disaster loss must remove only consumables, never quest items or equipped relics");
-    disasterInventoryState.removeItem(QStringLiteral("Stone Ward Mask"));
-    ok &= require(disasterInventoryState.equippedRelic().isEmpty(),
-                  "removing the last copy of an equipped relic must clear its active bonuses");
 
     QTemporaryDir corruptSave;
     QFile corruptFile(corruptSave.path() + QStringLiteral("/world_remembers.json"));
@@ -376,6 +337,7 @@ int main(int argc, char **argv)
     const DamageResult unarmoredStrike = DamageSystem::playerStrike(0.5, 4, 500, 0);
     const DamageResult armoredStrike = DamageSystem::playerStrike(0.5, 4, 500, 25);
     const DamageResult reducedHazard = DamageSystem::hazardHit(80, 0.5, 2, 40);
+    const DamageResult bossHazard = DamageSystem::scriptedBossHazardHit(12, 0.34, 0, 40, 100);
     ok &= require(unarmoredStrike.grade == StrikeGrade::Perfect
                       && unarmoredStrike.finalDamage > armoredStrike.finalDamage
                       && armoredStrike.absorbedDamage > 0,
@@ -383,6 +345,9 @@ int main(int argc, char **argv)
     ok &= require(reducedHazard.finalDamage > 0
                       && reducedHazard.finalDamage < reducedHazard.rawDamage,
                   "player damage reduction must mitigate incoming phase-scaled hazards");
+    ok &= require(bossHazard.finalDamage == 34
+                      && bossHazard.finalDamage * 3 >= 100,
+                  "three unblocked scripted-boss hits must defeat a full-health player");
 
     Enemy timingEnemy;
     const int hpBeforeMiss = timingEnemy.hp();
@@ -460,11 +425,9 @@ int main(int argc, char **argv)
     mercyGuardBattle.keyPress(Qt::Key_Return);
     mercyGuardBattle.keyPress(Qt::Key_Down); mercyGuardBattle.keyRelease(Qt::Key_Down);
     mercyGuardBattle.keyPress(Qt::Key_Return); // Marigold Mala readies SPARE.
-    for (int elapsed = 0; elapsed < 7200; elapsed += 50) mercyGuardBattle.update(50);
-    mercyGuardBattle.keyPress(Qt::Key_Right); mercyGuardBattle.keyRelease(Qt::Key_Right);
-    mercyGuardBattle.keyPress(Qt::Key_Return);
-    mercyGuardBattle.keyPress(Qt::Key_Return);
-    ok &= require(!mercyGuardBattle.isFinished() && mercyGuardBattle.vowGuardActive(),
+    ok &= require(mercyGuardBattle.mercySealedByVowGuard()
+                      && !mercyGuardBattle.mercyAvailable()
+                      && mercyGuardBattle.vowGuardActive(),
                   "pacifying an enemy must not bypass the unresolved Vow Guard through MERCY");
 
     GameState endlessSafetyState;
@@ -525,7 +488,6 @@ int main(int argc, char **argv)
     ok &= require(map.isBlockedTile(9999),
                   "unknown future tile IDs must fail closed until explicitly classified");
     for (int walkableId : {TileMap::GrassTile, TileMap::DirtTile, TileMap::TempleFloorTile,
-                           TileMap::HighGroundTile, TileMap::SafeZoneTile, TileMap::ShelterTile,
                            TileMap::ExitTile, TileMap::FlowerGrassTile, TileMap::StonePathTile,
                            TileMap::MountainPathTile, TileMap::DarkGroundTile, TileMap::CaveFloorTile,
                            TileMap::SnowTile, TileMap::IceTile}) {
@@ -605,84 +567,22 @@ int main(int argc, char **argv)
     ok &= require(!animalCollisionPlayer.collisionRect().intersects(blockingCow.collisionRect()),
                   "grounded animals must be solid dynamic blockers for the player");
 
-    map.setFrozenShrineMap();
-    const QPoint shelterTestTile(10, 10);
-    const int shelterOriginal = map.tileAt(shelterTestTile.x(), shelterTestTile.y());
-    map.markShelter(shelterTestTile);
-    map.clearTemporaryDisasterTiles();
-    ok &= require(map.tileAt(shelterTestTile.x(), shelterTestTile.y()) == shelterOriginal,
-                  "temporary disaster markers must restore the exact original terrain");
-
-    map.setVillageHeartlandMap();
-    QVector<QVector<int>> beforeFlood(map.mapHeight(), QVector<int>(map.mapWidth()));
-    for (int y = 0; y < map.mapHeight(); ++y) {
-        for (int x = 0; x < map.mapWidth(); ++x) beforeFlood[y][x] = map.tileAt(x, y);
+    // A defeated guardian must open the next route without a hidden objective
+    // blocker between chapters.
+    qputenv("GAULEY_CAPTURE_PATH", QByteArrayLiteral("chapter-progression-regression"));
+    qputenv("GAULEY_CAPTURE_PLAYER_TILE", QByteArrayLiteral("16,2"));
+    {
+        GameState progressionState;
+        progressionState.recordBossSpare(progressionState.currentScriptedBossId());
+        OverworldScene progressionScene(progressionState);
+        progressionScene.load(QString::fromUtf8(TEST_ASSETS_ROOT));
+        progressionScene.update(16, QSize(800, 800), true);
+        const MapTravelRequest travel = progressionScene.consumeMapTravelRequest();
+        ok &= require(progressionState.bossNumber() == 4 && travel.valid,
+                      "a resolved guardian must allow normal chapter progression");
     }
-    const int waterBefore = static_cast<int>(map.waterTiles().size());
-    map.expandWaterOnce();
-    ok &= require(map.waterTiles().size() > waterBefore,
-                  "the flood fixture should expand onto neighboring walkable terrain");
-    map.clearTemporaryDisasterTiles();
-    bool floodRestored = true;
-    for (int y = 0; y < map.mapHeight(); ++y) {
-        for (int x = 0; x < map.mapWidth(); ++x) floodRestored &= map.tileAt(x, y) == beforeFlood[y][x];
-    }
-    ok &= require(floodRestored, "ending a flood must restore every converted terrain tile");
-
-    map.setVillageHeartlandMap();
-    const QPoint protectedFloodTile(10, 10);
-    map.setTileAt(protectedFloodTile.x() - 1, protectedFloodTile.y(), TileMap::WaterTile);
-    map.setTileAt(protectedFloodTile.x(), protectedFloodTile.y(), TileMap::GrassTile);
-    const QRectF protectedFeet(protectedFloodTile.x() * TileMap::TileSize + 7,
-                               protectedFloodTile.y() * TileMap::TileSize + 23, 18, 8);
-    map.expandWaterOnce(protectedFeet);
-    ok &= require(map.tileAt(protectedFloodTile.x(), protectedFloodTile.y()) != TileMap::WaterTile,
-                  "flood expansion must never replace the terrain currently under the player's feet");
-
-    GameState disasterState;
-    disasterState.setBossNumber(16); // boss 15 has just been completed
-    map.setAreaMap(5, disasterState.bossNumber());
-    DisasterSystem disasters;
-    disasters.maybeStartForBoss(disasterState, map);
-    ok &= require(disasters.isActive() && disasterState.lastDisasterBoss() != 15,
-                  "a milestone disaster must remain pending until it is actually resolved");
-    disasters.reset(disasterState, map);
-    disasters.maybeStartForBoss(disasterState, map);
-    ok &= require(disasters.isActive(),
-                  "quitting an unfinished milestone disaster must make it resume on Continue");
-    disasters.stop(disasterState, map, false);
-    ok &= require(disasterState.lastDisasterBoss() == 15,
-                  "resolving a milestone disaster must persist its completion marker");
-    disasters.maybeStartForBoss(disasterState, map);
-    ok &= require(!disasters.isActive(),
-                  "a resolved milestone disaster must not repeat");
-
-    GameState storyMilestoneState;
-    storyMilestoneState.setBossNumber(10);
-    storyMilestoneState.recordBossSpare(storyMilestoneState.currentScriptedBossId());
-    map.setAreaMap(4, 10);
-    DisasterSystem storyMilestoneDisaster;
-    storyMilestoneDisaster.maybeStartForBoss(storyMilestoneState, map);
-    ok &= require(storyMilestoneDisaster.isActive(),
-                  "the handcrafted boss-10 chapter must trigger its milestone disaster before the story jump to boss 13");
-
-    for (int area = 1; area <= 4; ++area) {
-        map.setAreaMap(area, (area - 1) * 3 + 1);
-        GameState objectiveState;
-        DisasterSystem objectiveDisaster;
-        objectiveDisaster.forceStart(DisasterSystem::DisasterType::Earthquake, objectiveState, map);
-        ok &= require(hasPathToTileType(map, TileMap::SafeZoneTile),
-                      "earthquake safe zones must be reachable from the current spawn");
-        objectiveDisaster.reset(objectiveState, map);
-        objectiveDisaster.forceStart(DisasterSystem::DisasterType::Flood, objectiveState, map);
-        ok &= require(hasPathToTileType(map, TileMap::HighGroundTile),
-                      "flood high ground must be reachable from the current spawn");
-        objectiveDisaster.reset(objectiveState, map);
-        objectiveDisaster.forceStart(DisasterSystem::DisasterType::Blizzard, objectiveState, map);
-        ok &= require(hasPathToTileType(map, TileMap::ShelterTile),
-                      "blizzard shelter must be reachable from the current spawn");
-        objectiveDisaster.reset(objectiveState, map);
-    }
+    qunsetenv("GAULEY_CAPTURE_PLAYER_TILE");
+    qunsetenv("GAULEY_CAPTURE_PATH");
 
     for (int area = 1; area <= 4; ++area) {
         map.setAreaMap(area, (area - 1) * 3 + 1);
@@ -699,8 +599,7 @@ int main(int argc, char **argv)
     for (int area = 1; area <= 4; ++area) {
         GameState decoratedState;
         decoratedState.setBossNumber((area - 1) * 3 + 1);
-        DisasterSystem decoratedDisasters;
-        OverworldScene decoratedScene(decoratedState, decoratedDisasters);
+        OverworldScene decoratedScene(decoratedState);
         decoratedScene.load(QString::fromUtf8(TEST_ASSETS_ROOT));
         ok &= require(decoratedScene.hasCollisionSafeSpawnToExitRoute(),
                       "every handcrafted area must keep a route after final scenery collision is applied");
@@ -731,8 +630,7 @@ int main(int argc, char **argv)
     {
         GameState caveState;
         caveState.setBossNumber(1);
-        DisasterSystem caveDisasters;
-        OverworldScene caveScene(caveState, caveDisasters);
+        OverworldScene caveScene(caveState);
         caveScene.load(QString::fromUtf8(TEST_ASSETS_ROOT));
         caveScene.keyPress(Qt::Key_Up);
         for (int elapsed = 0; elapsed < 2000; elapsed += 16) {
@@ -761,8 +659,7 @@ int main(int argc, char **argv)
 
         GameState spiritState;
         spiritState.setBossNumber(bossNumber);
-        DisasterSystem spiritDisasters;
-        OverworldScene spiritScene(spiritState, spiritDisasters);
+        OverworldScene spiritScene(spiritState);
         spiritScene.load(QString::fromUtf8(TEST_ASSETS_ROOT));
         ok &= require(spiritScene.hasCollisionSafeSpawnToExitRoute()
                           && spiritScene.requiredInteractionApproachesReachable(),

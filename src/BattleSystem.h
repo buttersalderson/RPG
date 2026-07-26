@@ -52,6 +52,8 @@ public:
     QString enemyPortraitFile() const;
     int enemyHp() const;
     bool vowGuardActive() const;
+    bool mercyAvailable() const;
+    bool mercySealedByVowGuard() const;
 
     bool consumeHitSoundRequest();
     bool consumeHealSoundRequest();

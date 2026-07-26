@@ -500,10 +500,6 @@ QStringList NPC::dialogForState(const GameState &state) const
         lines << QStringLiteral("The rescued pilgrim snores beside the stove. It is an ugly sound, and today it is my favorite one.");
     }
 
-    if (!state.lastLoreMessage().isEmpty() && m_role == Role::Elder) {
-        lines << state.lastLoreMessage();
-    }
-
     lines << m_dialogLines;
     return lines;
 }

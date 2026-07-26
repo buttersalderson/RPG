@@ -15,7 +15,6 @@
 
 #include "OverworldScene.h"
 #include "BossCatalog.h"
-#include "DisasterSystem.h"
 #include "GameState.h"
 
 #include <QDebug>
@@ -129,9 +128,8 @@ bool placementShouldBlock(const QString &key)
 
 } // namespace
 
-OverworldScene::OverworldScene(GameState &state, DisasterSystem &disasterSystem)
+OverworldScene::OverworldScene(GameState &state)
     : m_state(state),
-    m_disasterSystem(disasterSystem),
       m_loadedAreaNumber(0),
       m_loadedBossNumber(0),
     m_bellCooldownMs(0),
@@ -192,10 +190,6 @@ void OverworldScene::loadWorldSprite(const QString &key, const QString &relative
 
 void OverworldScene::reloadAreaFromState()
 {
-    // A map reload invalidates disaster marker positions and flood snapshots.
-    // Cancel the transient challenge first so it cannot continue on a new map
-    // with an unreachable objective.
-    if (m_disasterSystem.isActive()) m_disasterSystem.reset(m_state, m_tileMap);
     m_loadedAreaNumber = m_state.currentAreaNumber();
     m_loadedBossNumber = m_state.bossNumber();
     m_tileMap.setAreaMap(m_loadedAreaNumber, m_state.bossNumber());
@@ -316,8 +310,7 @@ void OverworldScene::update(int deltaMs, const QSize &viewportSize, bool inputAl
     // never phase-lock into a repeating pattern.
     m_cloudScrollPx = (m_cloudScrollPx + qMax(1, deltaMs / 55)) % 9000;
 
-    m_disasterSystem.maybeStartForBoss(m_state, m_tileMap);
-    double speedMultiplier = inputAllowed ? m_disasterSystem.movementMultiplier() : 0.0;
+    double speedMultiplier = inputAllowed ? 1.0 : 0.0;
     if (m_state.equippedRelic() == QStringLiteral("Snowstep Boots")
         || m_state.equippedRelic() == QStringLiteral("Snow Pilgrim Coat")) speedMultiplier *= 1.18;
     if (m_loadedAreaNumber == 5 && m_state.spiritRealmModifier() == QStringLiteral("Monsoon Rush")) speedMultiplier *= 1.22;
@@ -335,7 +328,6 @@ void OverworldScene::update(int deltaMs, const QSize &viewportSize, bool inputAl
         }
     }
     m_player.update(deltaMs, m_tileMap, viewportSize, speedMultiplier, actorBlockers);
-    m_disasterSystem.update(deltaMs, m_state, m_tileMap, m_player.center(), m_player.collisionRect());
     updateTownPresence(deltaMs);
 
     checkExitTile();
@@ -422,7 +414,6 @@ void OverworldScene::draw(QPainter &painter, const QSize &viewportSize) const
     // cave, or tree can never hide the objective marker.
     drawQuestObjects(painter);
 
-    m_disasterSystem.drawWorldEffects(painter, m_player.cameraOffset(), viewportSize);
     drawKarmaTint(painter, viewportSize);
     drawHud(painter, viewportSize);
     drawInteractionBubble(painter, viewportSize);
@@ -487,7 +478,6 @@ void OverworldScene::resetPlayerToCurrentAreaStart()
 
 void OverworldScene::resetTransientState()
 {
-    m_disasterSystem.reset(m_state, m_tileMap);
     m_pendingDialog = DialogRequest{};
     m_pendingBattle = BattleRequest{};
     m_pendingMapTravel = MapTravelRequest{};
@@ -1500,11 +1490,9 @@ void OverworldScene::drawHud(QPainter &painter, const QSize &viewportSize) const
     painter.setPen(QPen(antiqueGold, 1));
     painter.drawRoundedRect(infoPanel, 8, 8);
     painter.setFont(QFont(QStringLiteral("Arial"), 7, QFont::Bold));
-    painter.setPen(m_disasterSystem.isActive() ? QColor(255, 122, 92) : QColor(142, 211, 164));
+    painter.setPen(QColor(142, 211, 164));
     painter.drawText(infoPanel.adjusted(9, 6, -7, -35), Qt::AlignLeft | Qt::AlignTop,
-                     m_disasterSystem.isActive()
-                         ? QStringLiteral("◆  DISASTER: %1").arg(m_disasterSystem.activeName().toUpper())
-                         : QStringLiteral("◆  WEATHER: SAFE"));
+                     QStringLiteral("◆  PATH: CLEAR"));
     painter.setFont(QFont(QStringLiteral("Arial"), 7));
     painter.setPen(QColor(210, 215, 222));
     painter.drawText(QRect(infoPanel.left() + 9, infoPanel.top() + 23, infoPanel.width() - 18, 12),
@@ -2186,16 +2174,6 @@ void OverworldScene::interactWithRegionalQuestGiver(const NPC &npc)
 
 void OverworldScene::enterDungeon()
 {
-    if (m_disasterSystem.isActive()) {
-        m_pendingDialog.valid = true;
-        m_pendingDialog.speaker = QStringLiteral("Village Warning Bell");
-        m_pendingDialog.lines = QStringList{
-            QStringLiteral("The %1 is still threatening the open road. Reach its marked refuge before entering a dungeon.")
-                .arg(m_disasterSystem.activeName())
-        };
-        m_pendingDialog.portraitFile = QStringLiteral("young_monk.png");
-        return;
-    }
     m_insideDungeon = true;
     m_dungeonSwitchActive = false;
     m_player.clearInput();
@@ -2203,16 +2181,6 @@ void OverworldScene::enterDungeon()
 
 void OverworldScene::enterBossSanctum()
 {
-    if (m_disasterSystem.isActive()) {
-        m_pendingDialog.valid = true;
-        m_pendingDialog.speaker = QStringLiteral("Guardian Seal");
-        m_pendingDialog.lines = QStringList{
-            QStringLiteral("The sanctum will not open while %1 is endangering the road. Resolve the disaster first.")
-                .arg(m_disasterSystem.activeName())
-        };
-        m_pendingDialog.portraitFile = QStringLiteral("young_monk.png");
-        return;
-    }
     const BossDefinition boss = bossDefinitionForNumber(m_state.bossNumber());
     m_insideBossSanctum = true;
     m_bossChallengeDelivered = false;
@@ -2364,16 +2332,6 @@ void OverworldScene::interactWithYoungMonk(const NPC &npc)
 
 void OverworldScene::enterGaneshTemple()
 {
-    if (m_disasterSystem.isActive()) {
-        m_pendingDialog.valid = true;
-        m_pendingDialog.speaker = QStringLiteral("Temple Bell");
-        m_pendingDialog.lines = QStringList{
-            QStringLiteral("The temple doors remain open for evacuees, but you must first reach safety from %1.")
-                .arg(m_disasterSystem.activeName())
-        };
-        m_pendingDialog.portraitFile = QStringLiteral("ganesha.png");
-        return;
-    }
     m_insideTemple = true;
     m_player.clearInput();
     const bool returningOffering = m_state.sideQuestStage(TempleOfferingQuestId) == 2

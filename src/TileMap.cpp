@@ -28,9 +28,6 @@ TileMap::TileMap()
         {WaterTile, QStringLiteral("water")},
         {TempleFloorTile, QStringLiteral("temple floor")},
         {NatureTile, QStringLiteral("dense nature")},
-        {HighGroundTile, QStringLiteral("high ground")},
-        {SafeZoneTile, QStringLiteral("safe zone")},
-        {ShelterTile, QStringLiteral("shelter")},
         {ExitTile, QStringLiteral("exit")},
         {FlowerGrassTile, QStringLiteral("flower grass")},
         {StonePathTile, QStringLiteral("stone path")},
@@ -52,9 +49,6 @@ TileMap::TileMap()
     m_fallbackColors.insert(WaterTile, QColor(38, 105, 194));
     m_fallbackColors.insert(TempleFloorTile, QColor(180, 156, 116));
     m_fallbackColors.insert(NatureTile, QColor(30, 105, 45));
-    m_fallbackColors.insert(HighGroundTile, QColor(235, 200, 55));
-    m_fallbackColors.insert(SafeZoneTile, QColor(80, 220, 100));
-    m_fallbackColors.insert(ShelterTile, QColor(225, 225, 255));
     m_fallbackColors.insert(ExitTile, QColor(170, 120, 220));
     m_fallbackColors.insert(FlowerGrassTile, QColor(95, 180, 82));
     m_fallbackColors.insert(StonePathTile, QColor(132, 132, 138));
@@ -80,9 +74,6 @@ void TileMap::loadDefaultTiles(const QString &assetsRootPath)
     // must never appear. If an older/generated layout still contains ID 6,
     // render it as ordinary grass.
     loadTile(NatureTile, QStringLiteral("grass.png"), assetsRootPath);
-    loadTile(HighGroundTile, QStringLiteral("high_ground.png"), assetsRootPath);
-    loadTile(SafeZoneTile, QStringLiteral("safe_zone.png"), assetsRootPath);
-    loadTile(ShelterTile, QStringLiteral("shelter.png"), assetsRootPath);
     loadTile(ExitTile, QStringLiteral("exit.png"), assetsRootPath);
     loadTile(FlowerGrassTile, QStringLiteral("flower_grass.png"), assetsRootPath);
     loadTile(StonePathTile, QStringLiteral("stone_path.png"), assetsRootPath);
@@ -391,7 +382,6 @@ void TileMap::setProceduralMap(const QVector<QVector<int>> &tiles)
     m_tiles = tiles;
     m_decorationCollisionTiles.clear();
     m_structuralDecorationCollisionTiles.clear();
-    m_temporaryDisasterOriginalTiles.clear();
     m_spawnTile = QPoint(2, mapHeight() / 2);
     m_exitTile = QPoint(mapWidth() - 3, mapHeight() / 2);
     setTileAt(m_spawnTile.x(), m_spawnTile.y(), DirtTile);
@@ -471,9 +461,6 @@ bool TileMap::isBlockedTile(int tileId) const
     case GrassTile:
     case DirtTile:
     case TempleFloorTile:
-    case HighGroundTile:
-    case SafeZoneTile:
-    case ShelterTile:
     case ExitTile:
     case FlowerGrassTile:
     case StonePathTile:
@@ -571,89 +558,11 @@ QPointF TileMap::tileCenterWorld(int tileX, int tileY) const
     return QPointF(tileX * TileSize + TileSize / 2.0, tileY * TileSize + TileSize / 2.0);
 }
 
-void TileMap::clearTemporaryDisasterTiles()
-{
-    for (auto it = m_temporaryDisasterOriginalTiles.constBegin();
-         it != m_temporaryDisasterOriginalTiles.constEnd(); ++it) {
-        const QPoint tile = it.key();
-        if (tile.x() >= 0 && tile.x() < mapWidth() && tile.y() >= 0 && tile.y() < mapHeight()) {
-            m_tiles[tile.y()][tile.x()] = it.value();
-        }
-    }
-    m_temporaryDisasterOriginalTiles.clear();
-}
-
-void TileMap::rememberTemporaryTile(const QPoint &tile)
-{
-    if (tile.x() < 0 || tile.x() >= mapWidth() || tile.y() < 0 || tile.y() >= mapHeight()) return;
-    if (!m_temporaryDisasterOriginalTiles.contains(tile)) {
-        m_temporaryDisasterOriginalTiles.insert(tile, tileAt(tile.x(), tile.y()));
-    }
-}
-
-void TileMap::markSafeZone(const QPoint &tile)
-{
-    rememberTemporaryTile(tile);
-    setTileAt(tile.x(), tile.y(), SafeZoneTile);
-}
-void TileMap::markHighGrounds(const QVector<QPoint> &tiles)
-{
-    for (const QPoint &tile : tiles) {
-        rememberTemporaryTile(tile);
-        setTileAt(tile.x(), tile.y(), HighGroundTile);
-    }
-}
-void TileMap::markShelter(const QPoint &tile)
-{
-    rememberTemporaryTile(tile);
-    setTileAt(tile.x(), tile.y(), ShelterTile);
-}
-
-void TileMap::expandWaterOnce(const QRectF &protectedWorldRect)
-{
-    QVector<QPoint> additions;
-    const QVector<QPoint> waters = waterTiles();
-    const QVector<QPoint> dirs{QPoint(1, 0), QPoint(-1, 0), QPoint(0, 1), QPoint(0, -1)};
-    for (const QPoint &water : waters) {
-        for (const QPoint &dir : dirs) {
-            const QPoint next = water + dir;
-            const int id = tileAt(next.x(), next.y());
-            const QRectF tileRect(next.x() * TileSize, next.y() * TileSize,
-                                  TileSize, TileSize);
-            // Never flood the tiles currently occupied by the player's feet.
-            // Turning the ground under them into a blocked water tile made
-            // every attempted step collide, permanently trapping the player.
-            if (!protectedWorldRect.isEmpty() && tileRect.intersects(protectedWorldRect)) continue;
-            if (id == GrassTile || id == DirtTile || id == TempleFloorTile || id == FlowerGrassTile || id == SnowTile) {
-                additions << next;
-            }
-        }
-    }
-    for (const QPoint &tile : additions) {
-        rememberTemporaryTile(tile);
-        setTileAt(tile.x(), tile.y(), WaterTile);
-    }
-}
-
-QVector<QPoint> TileMap::waterTiles() const
-{
-    QVector<QPoint> waters;
-    for (int y = 0; y < mapHeight(); ++y) {
-        for (int x = 0; x < mapWidth(); ++x) {
-            if (tileAt(x, y) == WaterTile) {
-                waters << QPoint(x, y);
-            }
-        }
-    }
-    return waters;
-}
-
 void TileMap::resizeAndFill(int width, int height, int tileId)
 {
     m_tiles = QVector<QVector<int>>(qMax(1, height), QVector<int>(qMax(1, width), tileId));
     m_decorationCollisionTiles.clear();
     m_structuralDecorationCollisionTiles.clear();
-    m_temporaryDisasterOriginalTiles.clear();
 }
 
 void TileMap::loadTile(int id, const QString &fileName, const QString &assetsRootPath)
@@ -690,18 +599,6 @@ void TileMap::drawOneTile(QPainter &painter, int tileId, const QRect &targetRect
         painter.setPen(Qt::NoPen);
         painter.drawEllipse(targetRect.adjusted(5, 3, -5, -8));
         painter.fillRect(targetRect.center().x() - 3, targetRect.center().y(), 6, 13, QColor(95, 55, 25));
-    } else if (tileId == SafeZoneTile) {
-        painter.setPen(QPen(Qt::white, 2));
-        painter.drawEllipse(targetRect.adjusted(4, 4, -4, -4));
-    } else if (tileId == HighGroundTile) {
-        painter.setPen(QPen(QColor(120, 80, 10), 2));
-        painter.drawLine(targetRect.left() + 5, targetRect.bottom() - 6, targetRect.center().x(), targetRect.top() + 5);
-        painter.drawLine(targetRect.center().x(), targetRect.top() + 5, targetRect.right() - 5, targetRect.bottom() - 6);
-    } else if (tileId == ShelterTile) {
-        painter.setPen(QPen(QColor(80, 80, 120), 2));
-        painter.drawRect(targetRect.adjusted(6, 10, -6, -4));
-        painter.drawLine(targetRect.left() + 4, targetRect.top() + 12, targetRect.center().x(), targetRect.top() + 3);
-        painter.drawLine(targetRect.center().x(), targetRect.top() + 3, targetRect.right() - 4, targetRect.top() + 12);
     } else if (tileId == ExitTile) {
         painter.setPen(QPen(Qt::white, 2));
         painter.drawText(targetRect, Qt::AlignCenter, QStringLiteral("⇧"));

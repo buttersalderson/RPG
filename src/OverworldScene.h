@@ -1,6 +1,6 @@
 /*
     OverworldScene.h
-    Owns the tile map, player, NPCs, area progression, and disasters.
+    Owns the tile map, player, NPCs, and area progression.
 */
 #ifndef OVERWORLDSCENE_H
 #define OVERWORLDSCENE_H
@@ -15,7 +15,6 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
-class DisasterSystem;
 class GameState;
 class QPainter;
 class QSize;
@@ -43,7 +42,7 @@ struct MapTravelRequest
 class OverworldScene
 {
 public:
-    OverworldScene(GameState &state, DisasterSystem &disasterSystem);
+    explicit OverworldScene(GameState &state);
     void load(const QString &assetsRootPath);
     void reloadAreaFromState();
     void update(int deltaMs, const QSize &viewportSize, bool inputAllowed);
@@ -92,7 +91,6 @@ private:
         QRect tileBounds;
     };
     GameState &m_state;
-    DisasterSystem &m_disasterSystem;
     QString m_assetsRootPath;
     TileMap m_tileMap;
     Player m_player;

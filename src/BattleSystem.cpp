@@ -361,6 +361,8 @@ QString BattleSystem::enemyName() const { return m_enemy.name(); }
 QString BattleSystem::enemyPortraitFile() const { return m_enemy.portraitFile(); }
 int BattleSystem::enemyHp() const { return m_enemy.hp(); }
 bool BattleSystem::vowGuardActive() const { return m_vowUtilityRequired && !m_vowUtilityDemonstrated; }
+bool BattleSystem::mercyAvailable() const { return m_enemy.canSpare() && !vowGuardActive(); }
+bool BattleSystem::mercySealedByVowGuard() const { return m_enemy.canSpare() && vowGuardActive(); }
 
 bool BattleSystem::consumeHitSoundRequest()
 {
@@ -650,7 +652,7 @@ void BattleSystem::drawBottomMenu(QPainter &painter, const QSize &viewportSize) 
         const bool selected = (i == m_menuIndex && m_phase == Phase::Menu);
         QColor top = selected ? QColor(255, 210, 80) : QColor(28, 32, 46, 238);
         QColor bottom = selected ? QColor(210, 135, 35) : QColor(10, 12, 22, 238);
-        if (labels.at(i) == QStringLiteral("MERCY") && m_enemy.canSpare()) {
+        if (labels.at(i) == QStringLiteral("MERCY") && mercyAvailable()) {
             top = QColor(255, 235, 105);
             bottom = QColor(220, 180, 55);
         }
@@ -857,13 +859,11 @@ void BattleSystem::confirm()
 
     if (m_phase == Phase::MercyMenu) {
         if (m_submenuIndex == 0) {
-            if (m_enemy.canSpare()) {
-                if (m_vowUtilityRequired && !m_vowUtilityDemonstrated) {
-                    startEnemyTurn(QStringLiteral("The Vow Guard seals the path to mercy. Use [%1] %2 so the guardian can hear your choice.")
-                                       .arg(requiredUtilityKey()).arg(requiredUtilityName()));
-                } else {
-                    finishSpared();
-                }
+            if (mercySealedByVowGuard()) {
+                startEnemyTurn(QStringLiteral("The Vow Guard seals the path to mercy. Use [%1] %2 so the guardian can hear your choice.")
+                                   .arg(requiredUtilityKey()).arg(requiredUtilityName()));
+            } else if (mercyAvailable()) {
+                finishSpared();
             } else {
                 startEnemyTurn(QStringLiteral("%1 is not ready to be spared.").arg(m_enemy.name()));
             }
@@ -1522,8 +1522,12 @@ void BattleSystem::checkBulletHits()
             else if (b.type == 5) hazardScale += 0.08;
             const double vulnerability = m_state.currentAreaNumber() == 5
                     && m_state.spiritRealmModifier() == QStringLiteral("Fragile Ground") ? 0.12 : 0.0;
-            const DamageResult hit = DamageSystem::hazardHit(effectiveEnemyDamage(), hazardScale, enemyPhase(),
-                                                              m_state.damageReductionPercent(), vulnerability);
+            const DamageResult hit = m_scriptedBossBattle
+                ? DamageSystem::scriptedBossHazardHit(effectiveEnemyDamage(), hazardScale, enemyPhase(),
+                                                      m_state.damageReductionPercent(), m_state.playerMaxHp(),
+                                                      vulnerability)
+                : DamageSystem::hazardHit(effectiveEnemyDamage(), hazardScale, enemyPhase(),
+                                          m_state.damageReductionPercent(), vulnerability);
             const int damage = hit.finalDamage;
             m_state.damagePlayer(damage);
             m_heartInvincibleMs = 620;
@@ -1604,8 +1608,8 @@ void BattleSystem::finishDefeated()
 {
     m_result = Result::Defeated;
     m_phase = Phase::Defeat;
-    m_message = QStringLiteral("तपाईं थलिनु भयो...");
-    m_resultDialog = QStringLiteral("The snow covers the road back home.");
+    m_message = QStringLiteral("DEAD");
+    m_resultDialog = QStringLiteral("You have fallen. Return to the recent checkpoint and try again.");
     createParticles(QColor(230, 40, 60));
 }
 
@@ -1636,5 +1640,9 @@ QStringList BattleSystem::itemOptions() const
 
 QStringList BattleSystem::mercyOptions() const
 {
-    return QStringList{m_enemy.canSpare() ? QStringLiteral("SPARE ✨") : QStringLiteral("SPARE"), QStringLiteral("FLEE")};
+    const QString spareLabel = mercyAvailable()
+        ? QStringLiteral("SPARE ✨")
+        : (mercySealedByVowGuard() ? QStringLiteral("SPARE [VOW SEALED]")
+                                   : QStringLiteral("SPARE"));
+    return QStringList{spareLabel, QStringLiteral("FLEE")};
 }

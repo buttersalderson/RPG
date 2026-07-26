@@ -11,7 +11,7 @@ The project is a work in progress.
 - Villagers with routines, localized conversations, side quests, and persistent world memory.
 - Animated dogs, horses, cows, chickens, birds, goats, and yaks.
 - Choice-driven battles with FIGHT, ACT, ITEM, and MERCY actions.
-- Karma, upgrades, relics, disasters, blessings, and multiple ending states.
+- Karma, upgrades, relics, blessings, and multiple ending states.
 - Fullscreen 4:3 presentation with keyboard and mouse support.
 
 ## Requirements

@@ -58,3 +58,23 @@ DamageResult DamageSystem::hazardHit(int attackerPower,
     result.absorbedDamage = result.rawDamage - result.finalDamage;
     return result;
 }
+
+DamageResult DamageSystem::scriptedBossHazardHit(int attackerPower,
+                                                double hazardScale,
+                                                int phase,
+                                                int reductionPercent,
+                                                int playerMaxHp,
+                                                double vulnerabilityBonus)
+{
+    DamageResult result = hazardHit(attackerPower, hazardScale, phase, reductionPercent,
+                                    vulnerabilityBonus);
+
+    // A clean boss hit is always a major mistake: three unblocked hits from
+    // full health must be enough to end the battle, even after HP upgrades.
+    const int threeHitFloor = qCeil(qMax(1, playerMaxHp) / 3.0);
+    if (result.finalDamage < threeHitFloor) {
+        result.finalDamage = threeHitFloor;
+        result.rawDamage = result.finalDamage + result.absorbedDamage;
+    }
+    return result;
+}

@@ -12,7 +12,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QRandomGenerator>
 #include <QSaveFile>
 #include <QtGlobal>
 
@@ -117,11 +116,6 @@ void GameState::resetForNewGame()
     m_spiritRunsCompleted = 0;
     m_endingType.clear();
     m_newGamePlusCycle = 0;
-    m_disastersSurvived.clear();
-    m_lastDisasterBoss = 0;
-    m_activeDisasterName = QStringLiteral("None");
-    m_lastLoreMessage.clear();
-
     markVisited(currentAreaName());
 }
 
@@ -175,8 +169,8 @@ bool GameState::loadWorldMemory(const QString &folderPath)
     if (root.contains(QStringLiteral("inventory"))) {
         for (const QString &item : jsonToStringList(root.value(QStringLiteral("inventory")).toArray())) {
             QString clean = item.trimmed();
-            // Save migration for the original disaster reward name, which did
-            // not match the battle item's usable name.
+            // Save migration for the original reward name, which did not
+            // match the battle item's usable name.
             if (clean.compare(QStringLiteral("Mala"), Qt::CaseInsensitive) == 0) {
                 clean = QStringLiteral("Marigold Mala");
             }
@@ -217,10 +211,8 @@ bool GameState::loadWorldMemory(const QString &folderPath)
     for (auto it = m_sideQuestStages.begin(); it != m_sideQuestStages.end(); ++it) {
         it.value() = qBound(0, it.value(), 3);
     }
-    // Early builds allowed disaster loss to remove the temple offering after
-    // its one-time marker had disappeared. Repair those existing saves by
-    // reopening the pickup step instead of leaving the first vow impossible
-    // to finish.
+    // Repair older saves that lost the temple offering after its one-time
+    // marker disappeared by reopening the pickup step.
     const QString templeQuestId = QStringLiteral("area1_temple_offering");
     if (m_sideQuestStages.value(templeQuestId) == 2
         && !hasItem(QStringLiteral("Recovered Temple Offering"))) {
@@ -237,11 +229,6 @@ bool GameState::loadWorldMemory(const QString &folderPath)
     m_spiritRunsCompleted = qBound(0, root.value(QStringLiteral("spirit_runs_completed")).toInt(0), MaxSpiritRuns);
     m_endingType = root.value(QStringLiteral("ending_type")).toString();
     m_newGamePlusCycle = qBound(0, root.value(QStringLiteral("new_game_plus_cycle")).toInt(0), MaxNewGamePlusCycles);
-    m_disastersSurvived = jsonToStringList(root.value(QStringLiteral("disaster_survived")).toArray());
-    m_lastDisasterBoss = qBound(0, root.value(QStringLiteral("last_disaster_boss")).toInt(0), MaxBossNumber);
-    m_activeDisasterName = QStringLiteral("None");
-    m_lastLoreMessage = root.value(QStringLiteral("last_lore_message")).toString();
-
     markVisited(currentAreaName());
     return true;
 }
@@ -274,8 +261,6 @@ bool GameState::saveWorldMemory(const QString &folderPath) const
     root.insert(QStringLiteral("world_darkness"), m_worldDarkness);
     root.insert(QStringLiteral("npcs_remember"), m_npcsRemember);
     root.insert(QStringLiteral("areas_visited"), stringListToJson(visitedAreas()));
-    root.insert(QStringLiteral("disaster_survived"), stringListToJson(m_disastersSurvived));
-    root.insert(QStringLiteral("last_disaster_boss"), m_lastDisasterBoss);
     root.insert(QStringLiteral("inventory"), stringListToJson(m_inventory));
     root.insert(QStringLiteral("player_hp"), m_playerHp);
     root.insert(QStringLiteral("player_max_hp"), m_playerMaxHp);
@@ -289,7 +274,6 @@ bool GameState::saveWorldMemory(const QString &folderPath) const
     root.insert(QStringLiteral("spirit_runs_completed"), m_spiritRunsCompleted);
     root.insert(QStringLiteral("ending_type"), m_endingType);
     root.insert(QStringLiteral("new_game_plus_cycle"), m_newGamePlusCycle);
-    root.insert(QStringLiteral("last_lore_message"), m_lastLoreMessage);
 
     const QByteArray data = QJsonDocument(root).toJson(QJsonDocument::Indented);
     if (file.write(data) != data.size()) {
@@ -455,32 +439,6 @@ bool GameState::removeItem(const QString &itemName)
     }
     return false;
 }
-QString GameState::removeRandomItem()
-{
-    QVector<int> removableIndices;
-    const QStringList consumables{QStringLiteral("Sel Roti"), QStringLiteral("Forest Herb"),
-                                   QStringLiteral("Marigold Mala"), QStringLiteral("Mala"),
-                                   QStringLiteral("Khukuri")};
-    for (int i = 0; i < static_cast<int>(m_inventory.size()); ++i) {
-        if (QString::compare(m_inventory.at(i), m_equippedRelic, Qt::CaseInsensitive) == 0) continue;
-        for (const QString &consumable : consumables) {
-            if (QString::compare(m_inventory.at(i), consumable, Qt::CaseInsensitive) == 0) {
-                removableIndices << i;
-                break;
-            }
-        }
-    }
-    // Quest objects, permanent rewards, cosmetics, and equipped relics must
-    // never be removed by a random disaster penalty. Several quest markers
-    // disappear after pickup, so losing their item made the story unwinnable.
-    if (removableIndices.isEmpty()) return QString();
-    const int chosen = QRandomGenerator::global()->bounded(static_cast<int>(removableIndices.size()));
-    const int index = removableIndices.at(chosen);
-    const QString item = m_inventory.at(index);
-    m_inventory.removeAt(index);
-    return item;
-}
-
 void GameState::markVisited(const QString &areaName)
 {
     const QString clean = areaName.trimmed();
@@ -690,25 +648,6 @@ void GameState::beginNewGamePlus()
                    + (hasPermanentBlessing(QStringLiteral("Blessing of Vigor")) ? 5 : 0));
     setPlayerHp(m_playerMaxHp);
 }
-void GameState::recordDisasterSurvived(const QString &disasterName)
-{
-    const QString clean = disasterName.trimmed();
-    if (!clean.isEmpty() && !m_disastersSurvived.contains(clean)) {
-        m_disastersSurvived << clean;
-    }
-}
-QStringList GameState::disastersSurvived() const { return m_disastersSurvived; }
-int GameState::lastDisasterBoss() const { return m_lastDisasterBoss; }
-void GameState::setLastDisasterBoss(int bossNumber) { m_lastDisasterBoss = qBound(0, bossNumber, MaxBossNumber); }
-
-QString GameState::activeDisasterName() const { return m_activeDisasterName; }
-void GameState::setActiveDisasterName(const QString &name)
-{
-    m_activeDisasterName = name.trimmed().isEmpty() ? QStringLiteral("None") : name.trimmed();
-}
-QString GameState::lastLoreMessage() const { return m_lastLoreMessage; }
-void GameState::setLastLoreMessage(const QString &message) { m_lastLoreMessage = message; }
-
 QString GameState::saveFilePath(const QString &folderPath) const
 {
     return QDir(folderPath).filePath(QStringLiteral("world_remembers.json"));
